@@ -1,0 +1,19 @@
+# Environments
+.env
+venv/
+env/
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# Test Files and Documents (Security)
+*.pdf
+*.jpg
+*.jpeg
+*.png
+extracted_text.txt
+
+# IDEs
+.vscode/
+.idea/
