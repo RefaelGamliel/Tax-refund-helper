@@ -2,6 +2,7 @@
 # Local-only API. Stateless: uploaded files are parsed and deleted immediately;
 # all user data lives in the browser and is sent back with each request.
 import os
+import sys
 import tempfile
 from decimal import Decimal
 from typing import Optional
@@ -191,12 +192,41 @@ def open_official_simulator(req: CalcIn):
         codes.setdefault("040", codes["042"])
     status = req.personal.get("marital_status", "")
     married = True if status == "נשוי/אה" else (False if status else None)
-    try:
-        import playwright  # noqa: F401
-    except ImportError:
-        return {"started": False, "error": "playwright_missing"}
+    if not _playwright_available():
+        return {"started": False, "error": "playwright_missing", "python": sys.executable}
     started = official.start_in_background(req.year, codes, married)
     return {"started": started, "codes": sorted(codes), "url": official.simulator_url(req.year)}
+
+
+def _playwright_available():
+    import importlib
+    importlib.invalidate_caches()   # notice a package installed after the server started
+    try:
+        import playwright  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+@app.post("/api/simulator/install")
+def install_playwright():
+    """Installs Playwright into the same Python that runs this app (user-initiated, local only)."""
+    import subprocess
+    if _playwright_available():
+        return {"ok": True}
+    proc = subprocess.run([sys.executable, "-m", "pip", "install", "playwright"],
+                          capture_output=True, text=True, timeout=600)
+    ok = proc.returncode == 0 and _playwright_available()
+    return {"ok": ok, "python": sys.executable, "output": (proc.stdout + proc.stderr)[-1500:]}
+
+
+@app.post("/api/simulator/install-browser")
+def install_browser():
+    """Downloads Playwright's Chromium, for computers without Google Chrome."""
+    import subprocess
+    proc = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
+                          capture_output=True, text=True, timeout=900)
+    return {"ok": proc.returncode == 0, "output": (proc.stdout + proc.stderr)[-1500:]}
 
 
 @app.get("/api/simulator/status")

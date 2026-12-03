@@ -466,26 +466,62 @@ $("#generate").addEventListener("click", async () => {
 });
 
 // ---------- official simulator ----------
-$("#openSimulator").addEventListener("click", async () => {
-  const note = $("#simNote");
-  if (!incomeTotals().income) { note.textContent = "יש להזין קודם הכנסה ומס שנוכה בשלב \"הכנסות\"."; return; }
-  note.textContent = "פותח את הסימולטור...";
-  const res = await fetch("/api/simulator", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload()) });
-  const r = await res.json();
+const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then((r) => r.json());
+
+function simNote(html) { $("#simNote").innerHTML = html; }
+
+function actionButton(label, onClick) {
+  const b = document.createElement("button");
+  b.className = "btn";
+  b.textContent = label;
+  b.style.marginTop = "8px";
+  b.onclick = onClick;
+  return b;
+}
+
+async function openSimulator() {
+  if (!incomeTotals().income) return simNote('יש להזין קודם הכנסה ומס שנוכה בשלב "הכנסות".');
+  simNote("פותח את הסימולטור...");
+  const r = await post("/api/simulator", payload());
   if (r.error === "playwright_missing") {
-    note.innerHTML = 'כדי להשתמש בסימולטור צריך להתקין רכיב אחד. בטרמינל: <bdi class="file">pip install playwright</bdi> ולהפעיל מחדש.';
+    simNote(`כדי לפתוח את הסימולטור צריך רכיב בשם Playwright, שעדיין לא מותקן בסביבה שמריצה את הכלי.
+      <br>אפשר להתקין אותו בלחיצה (לוקח כדקה):`);
+    $("#simNote").appendChild(actionButton("התקנה עכשיו", installPlaywright));
+    $("#simNote").insertAdjacentHTML("beforeend",
+      `<div class="small" style="margin-top:8px">או ידנית בטרמינל: <bdi class="file">"${esc(r.python)}" -m pip install playwright</bdi></div>`);
   } else if (!r.started) {
-    note.textContent = "הסימולטור כבר פתוח בחלון אחר.";
+    simNote("הסימולטור כבר פתוח בחלון אחר.");
   } else {
-    note.innerHTML = `נפתח חלון חדש עם הסימולטור לשנת ${state.year}. אם מופיע תפריט בחירת שנה — בחרו את השנה, והסכומים ימולאו מעצמם.`;
+    simNote(`נפתח חלון חדש עם הסימולטור לשנת ${state.year}. אם מופיע תפריט בחירת שנה — בחרו את השנה, והסכומים ימולאו מעצמם.`);
     pollSimulator();
   }
-});
+}
+$("#openSimulator").addEventListener("click", openSimulator);
+
+async function installPlaywright() {
+  simNote('<span class="spinner"></span> מתקין... זה יכול לקחת כדקה.');
+  const r = await post("/api/simulator/install");
+  if (r.ok) { simNote("ההתקנה הסתיימה. פותח את הסימולטור..."); openSimulator(); }
+  else simNote(`ההתקנה נכשלה. אפשר לנסות ידנית בטרמינל: <bdi class="file">"${esc(r.python)}" -m pip install playwright</bdi>`);
+}
+
+async function installBrowser() {
+  simNote('<span class="spinner"></span> מוריד דפדפן... זה יכול לקחת כמה דקות.');
+  const r = await post("/api/simulator/install-browser");
+  if (r.ok) { simNote("הדפדפן הותקן. פותח את הסימולטור..."); openSimulator(); }
+  else simNote("ההורדה נכשלה. אפשר להתקין את Google Chrome ולנסות שוב.");
+}
 
 async function pollSimulator() {
   const r = await (await fetch("/api/simulator/status")).json();
   if (r.status === "running") return setTimeout(pollSimulator, 2000);
-  if (r.status === "error") $("#simNote").textContent = "החלון נסגר או שהאתר לא נטען כמצופה. אפשר לנסות שוב.";
+  if (r.status !== "error") return;
+  if (r.detail === "browser_missing") {
+    simNote("לא נמצא דפדפן Chrome במחשב. אפשר להתקין את Google Chrome, או להוריד דפדפן מתאים בלחיצה:");
+    $("#simNote").appendChild(actionButton("הורדת דפדפן", installBrowser));
+  } else {
+    simNote(`החלון נסגר או שהאתר לא נטען כמצופה. אפשר לנסות שוב.<div class="small">פרטים: <bdi class="file">${esc(r.detail)}</bdi></div>`);
+  }
 }
 
 // ---------- init ----------

@@ -40,3 +40,11 @@ def test_full_flow(tmp_path):
 def test_rejects_unsupported_file():
     res = client.post("/api/documents", files=[("files", ("a.txt", b"hello", "text/plain"))]).json()
     assert res[0]["error"]
+
+
+def test_simulator_reports_missing_playwright(monkeypatch):
+    import webapp.server as srv
+    monkeypatch.setattr(srv, "_playwright_available", lambda: False)
+    body = {"year": 2024, "employers": [{"fields": {"taxable_income": 100000, "tax_withheld": 9000}}]}
+    r = client.post("/api/simulator", json=body).json()
+    assert r["error"] == "playwright_missing" and r["python"]

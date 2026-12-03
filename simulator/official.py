@@ -76,8 +76,12 @@ def start_in_background(year, codes, married):
             _state.update(status="done", detail=f"filled {len(filled)} fields; missing: {missing}")
         except ImportError:
             _state.update(status="error", detail="playwright_missing")
-        except Exception as e:  # browser closed early, timeout, site change
-            _state.update(status="error", detail=str(e).splitlines()[0][:300])
+        except Exception as e:  # no browser, browser closed early, timeout, site change
+            msg = str(e)
+            if "Executable doesn't exist" in msg or "playwright install" in msg or "is not found at" in msg:
+                _state.update(status="error", detail="browser_missing")
+            else:
+                _state.update(status="error", detail=msg.splitlines()[0][:300] if msg else type(e).__name__)
 
     _state["thread"] = threading.Thread(target=run, daemon=True)
     _state["thread"].start()
