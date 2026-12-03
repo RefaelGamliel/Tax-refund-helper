@@ -1,0 +1,6 @@
+streamlit
+pytesseract
+Pillow
+pdf2image
+pdfplumber
+python-dotenv

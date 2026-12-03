@@ -2,6 +2,7 @@
 uploads/
 output/
 data/private/
+extracted_text.txt
 *.pdf
 *.jpg
 *.jpeg
@@ -9,12 +10,16 @@ data/private/
 !tests/fixtures/**/*.pdf
 !form135/template/*.pdf
 
-# Python
-__pycache__/
-*.pyc
+# Environments
+.env
 .venv/
 venv/
-.env
+env/
 
-# Node
-node_modules/
+# Python cache
+__pycache__/
+*.pyc
+
+# IDEs
+.vscode/
+.idea/
