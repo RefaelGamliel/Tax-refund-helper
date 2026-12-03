@@ -1,0 +1,467 @@
+// Front-end for the local Form 135 helper. All user data lives in this page's
+// memory only; the local server is stateless.
+"use strict";
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const state = {
+  meta: null,
+  step: 1,
+  docs: [],        // {id, name, status, doc_type_he, error, warnings}
+  employers: [],   // {id, docId, source_file, employer_name, employer_tax_file, employee_id, tax_year, issuer_he, fields, found, warnings}
+  receipts: [],    // {id, docId, source_file, institution_number, date, amount, include}
+  year: null,
+  yearTouched: false,
+  extraPoints: null,
+  calc: null,
+};
+let nextId = 1;
+
+// ---------- helpers ----------
+const money = new Intl.NumberFormat("he-IL", { style: "currency", currency: "ILS", maximumFractionDigits: 0 });
+const fmt = (n) => money.format(n || 0);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const file = (name) => `<bdi class="file">${esc(name)}</bdi>`;
+const parseNum = (s) => {
+  const t = String(s ?? "").replace(/[,\s₪]/g, "");
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+};
+const showNum = (n) => (n === null || n === undefined ? "" : new Intl.NumberFormat("he-IL", { maximumFractionDigits: 2 }).format(n));
+
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), 3500);
+}
+
+function validIsraeliId(id) {
+  if (!/^\d{5,9}$/.test(id)) return false;
+  const s = id.padStart(9, "0");
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    let d = Number(s[i]) * (i % 2 ? 2 : 1);
+    sum += d > 9 ? d - 9 : d;
+  }
+  return sum % 10 === 0;
+}
+
+// A text input for money: shows thousands separators, empty means "not set".
+function moneyInput(value, onChange, placeholder = "0") {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.inputMode = "decimal";
+  input.dir = "ltr";
+  input.placeholder = placeholder;
+  input.value = showNum(value);
+  input.addEventListener("input", () => {
+    input.classList.toggle("invalid", input.value.trim() !== "" && parseNum(input.value) === null);
+    onChange(parseNum(input.value));
+  });
+  input.addEventListener("blur", () => {
+    const n = parseNum(input.value);
+    if (n !== null) input.value = showNum(n);
+  });
+  return input;
+}
+
+// ---------- stepper ----------
+function renderStepper() {
+  const nav = $("#stepper");
+  nav.innerHTML = "";
+  $$(".step").forEach((sec) => {
+    const n = Number(sec.dataset.step);
+    const b = document.createElement("button");
+    b.className = n === state.step ? "active" : n < state.step ? "done" : "";
+    b.innerHTML = `<span class="num">${n < state.step ? "✓" : n}</span><span class="label">${sec.dataset.title}</span>`;
+    b.onclick = () => go(n);
+    nav.appendChild(b);
+  });
+}
+
+function go(n) {
+  state.step = Math.max(1, Math.min(5, n));
+  $$(".step").forEach((s) => (s.hidden = Number(s.dataset.step) !== state.step));
+  renderStepper();
+  if (state.step === 2) renderIncome();
+  if (state.step === 3) renderDonations();
+  if (state.step === 5) renderSummary();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+document.addEventListener("click", (e) => {
+  if (e.target.matches("[data-next]")) go(state.step + 1);
+  if (e.target.matches("[data-prev]")) go(state.step - 1);
+});
+
+// ---------- 1. documents ----------
+const dz = $("#dropzone");
+dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); upload([...e.dataTransfer.files]); });
+$("#fileInput").addEventListener("change", (e) => { upload([...e.target.files]); e.target.value = ""; });
+
+async function upload(files) {
+  await Promise.all(files.map(async (f) => {
+    const doc = { id: nextId++, name: f.name, status: "loading" };
+    state.docs.push(doc);
+    renderDocs();
+    const body = new FormData();
+    body.append("files", f);
+    try {
+      const res = await fetch("/api/documents", { method: "POST", body });
+      if (!res.ok) throw new Error(await res.text());
+      const [item] = await res.json();
+      Object.assign(doc, { status: "done", doc_type_he: item.doc_type_he, error: item.error, warnings: [] });
+      if (item.employer) {
+        const e = item.employer;
+        const fields = {};
+        const found = {};
+        for (const [k, v] of Object.entries(e.fields)) { fields[k] = v.value; found[k] = v.value; }
+        state.employers.push({ id: nextId++, docId: doc.id, ...e, fields, found });
+        doc.warnings = e.warnings;
+        doc.summary = `${e.employer_name || "מעסיק"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
+        prefillId(e.employee_id);
+      } else if (item.receipt) {
+        const r = item.receipt;
+        state.receipts.push({ id: nextId++, docId: doc.id, ...r, include: true });
+        doc.warnings = r.warnings;
+        doc.summary = r.amount ? `סכום ${fmt(r.amount)}${r.date ? " · " + r.date : ""}` : "";
+      }
+    } catch (err) {
+      Object.assign(doc, { status: "done", doc_type_he: "שגיאה", error: "לא ניתן היה לקרוא את הקובץ" });
+      console.error(err);
+    }
+    autoYear();
+    renderDocs();
+  }));
+}
+
+function prefillId(id) {
+  const input = $("#personalForm [name=id_number]");
+  if (id && !input.value) input.value = id;
+}
+
+function removeDoc(id) {
+  state.docs = state.docs.filter((d) => d.id !== id);
+  state.employers = state.employers.filter((e) => e.docId !== id);
+  state.receipts = state.receipts.filter((r) => r.docId !== id);
+  autoYear();
+  renderDocs();
+}
+
+function renderDocs() {
+  const ul = $("#docList");
+  $("#noDocsHint").hidden = state.docs.length > 0;
+  ul.innerHTML = "";
+  for (const d of state.docs) {
+    const li = document.createElement("li");
+    let badge;
+    if (d.status === "loading") badge = `<span class="spinner"></span>`;
+    else if (d.error) badge = `<span class="badge err">${esc(d.doc_type_he)}</span>`;
+    else if (d.warnings?.length) badge = `<span class="badge warn">${esc(d.doc_type_he)}</span>`;
+    else badge = `<span class="badge ok">${esc(d.doc_type_he)}</span>`;
+    li.innerHTML = `
+      <div class="info">
+        <div>${file(d.name)} &nbsp; ${badge}</div>
+        ${d.summary ? `<div class="muted small" style="margin:2px 0 0">${esc(d.summary)}</div>` : ""}
+        ${d.error ? `<div class="small" style="color:var(--err)">${esc(d.error)}</div>` : ""}
+        ${d.warnings?.length ? `<ul class="warnings">${d.warnings.map((w) => `<li>⚠️ ${esc(w)}</li>`).join("")}</ul>` : ""}
+      </div>`;
+    const del = document.createElement("button");
+    del.className = "icon-btn";
+    del.title = "הסרה";
+    del.textContent = "✕";
+    del.onclick = () => removeDoc(d.id);
+    li.appendChild(del);
+    ul.appendChild(li);
+  }
+}
+
+// ---------- 2. income ----------
+function autoYear() {
+  if (state.yearTouched) return;
+  const counts = {};
+  for (const e of state.employers) if (e.tax_year) counts[e.tax_year] = (counts[e.tax_year] || 0) + 1;
+  const years = state.meta.years.map((y) => y.year);
+  const best = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([y]) => Number(y)).find((y) => years.includes(y));
+  state.year = best ?? state.year ?? years[years.length - 1];
+}
+
+function renderYear() {
+  const sel = $("#yearSelect");
+  sel.innerHTML = state.meta.years.map((y) => `<option value="${y.year}" ${y.year === state.year ? "selected" : ""}>${y.year}</option>`).join("");
+  const info = state.meta.years.find((y) => y.year === state.year);
+  const warn = $("#yearWarning");
+  warn.hidden = !info || info.verified;
+  warn.textContent = `נתוני המס של ${state.year} (מדרגות, נקודת זיכוי, מינימום לתרומות) עדיין לא נבדקו מול מקור רשמי, ולכן הערכת ההחזר עשויה להיות לא מדויקת.`;
+  const others = state.employers.filter((e) => e.tax_year && e.tax_year !== state.year);
+  const box = $("#otherYears");
+  box.hidden = !others.length;
+  box.innerHTML = `טפסים משנה אחרת לא ייכללו בטופס הזה (כל שנה מוגשת בנפרד): ${others.map((e) => `${file(e.source_file)} (${e.tax_year})`).join(", ")}`;
+}
+$("#yearSelect").addEventListener("change", (e) => {
+  state.year = Number(e.target.value);
+  state.yearTouched = true;
+  renderIncome();
+});
+
+function inYear(e) { return !e.tax_year || e.tax_year === state.year; }
+
+function renderIncome() {
+  renderYear();
+  const wrap = $("#employers");
+  wrap.innerHTML = "";
+  if (!state.employers.length) addEmployer(false);
+  for (const emp of state.employers) {
+    const card = document.createElement("div");
+    card.className = "employer" + (inYear(emp) ? "" : " excluded");
+    const meta = emp.source_file
+      ? `${file(emp.source_file)} · תיק ניכויים ${esc(emp.employer_tax_file || "לא זוהה")} · פורמט ${esc(emp.issuer_he)}`
+      : "הזנה ידנית";
+    card.innerHTML = `<header><div style="flex:1"><div class="name-slot"></div><div class="meta">${meta}</div></div></header><div class="grid"></div>`;
+    const name = document.createElement("input");
+    name.className = "name-input";
+    name.placeholder = "שם המעסיק";
+    name.value = emp.employer_name || "";
+    name.oninput = () => (emp.employer_name = name.value);
+    $(".name-slot", card).appendChild(name);
+    if (!emp.docId) {
+      const del = document.createElement("button");
+      del.className = "icon-btn";
+      del.textContent = "✕";
+      del.title = "הסרת מעסיק";
+      del.onclick = () => { state.employers = state.employers.filter((x) => x !== emp); renderIncome(); };
+      $("header", card).appendChild(del);
+    }
+    const grid = $(".grid", card);
+    for (const f of state.meta.fields) {
+      const label = document.createElement("label");
+      label.innerHTML = `<span>${esc(f.he)} <span class="hint">(קוד ${f.codes.join("/")})</span></span>`;
+      label.appendChild(moneyInput(emp.fields[f.key] ?? null, (v) => { emp.fields[f.key] = v; renderIncomeTotals(); }));
+      const hint = document.createElement("span");
+      if (emp.found?.[f.key] !== undefined) {
+        hint.className = "hint found";
+        hint.textContent = `✓ נמצא בטופס: ${showNum(emp.found[f.key])}`;
+      } else {
+        hint.className = "hint";
+        hint.textContent = emp.docId ? "לא נמצא בטופס" : "";
+      }
+      label.appendChild(hint);
+      grid.appendChild(label);
+    }
+    wrap.appendChild(card);
+  }
+  renderIncomeTotals();
+}
+
+function addEmployer(render = true) {
+  state.employers.push({ id: nextId++, docId: null, source_file: "", employer_name: "", employer_tax_file: "",
+                         tax_year: null, issuer_he: "", fields: {}, found: {}, warnings: [] });
+  if (render) renderIncome();
+}
+$("#addEmployer").onclick = () => addEmployer();
+
+function incomeTotals() {
+  const emps = state.employers.filter(inYear);
+  const sum = (k) => emps.reduce((s, e) => s + (e.fields[k] || 0), 0);
+  return { income: sum("taxable_income"), tax: sum("tax_withheld"), count: emps.length };
+}
+
+function renderIncomeTotals() {
+  const t = incomeTotals();
+  $("#incomeTotals").innerHTML = `
+    <div class="tile"><div class="label">סך הכנסה ממשכורת</div><div class="value">${fmt(t.income)}</div></div>
+    <div class="tile"><div class="label">סך מס שנוכה</div><div class="value">${fmt(t.tax)}</div></div>
+    <div class="tile"><div class="label">מעסיקים בשנת ${state.year}</div><div class="value">${t.count}</div></div>`;
+}
+
+// ---------- 3. donations ----------
+function renderDonations() {
+  const tbody = $("#donationTable tbody");
+  tbody.innerHTML = "";
+  if (!state.receipts.length) addReceipt(false);
+  for (const r of state.receipts) {
+    const tr = document.createElement("tr");
+    const cell = (el, cls) => { const td = document.createElement("td"); if (cls) td.className = cls; td.append(el); tr.append(td); };
+    const inc = document.createElement("input");
+    inc.type = "checkbox";
+    inc.checked = r.include;
+    inc.onchange = () => { r.include = inc.checked; refreshCalc(); };
+    cell(inc, "check");
+    if (r.docId) {
+      const span = document.createElement("span");
+      span.innerHTML = file(r.source_file);
+      cell(span);
+    } else {
+      const desc = document.createElement("input");
+      desc.placeholder = "שם המוסד";
+      desc.value = r.source_file || "";
+      desc.oninput = () => (r.source_file = desc.value);
+      cell(desc);
+    }
+    const inst = document.createElement("input");
+    inst.dir = "ltr"; inst.inputMode = "numeric"; inst.placeholder = "58xxxxxxx";
+    inst.value = r.institution_number || "";
+    inst.oninput = () => (r.institution_number = inst.value);
+    cell(inst);
+    const date = document.createElement("input");
+    date.dir = "ltr"; date.placeholder = "dd/mm/yyyy";
+    date.value = r.date || "";
+    date.oninput = () => { r.date = date.value; refreshCalc(); };
+    cell(date);
+    cell(moneyInput(r.amount, (v) => { r.amount = v; refreshCalc(); }));
+    const del = document.createElement("button");
+    del.className = "icon-btn"; del.textContent = "✕"; del.title = "הסרה";
+    del.onclick = () => {
+      state.receipts = state.receipts.filter((x) => x !== r);
+      if (r.docId) removeDoc(r.docId);
+      renderDonations();
+    };
+    cell(del);
+    tbody.append(tr);
+  }
+  refreshCalc();
+}
+
+function addReceipt(render = true) {
+  state.receipts.push({ id: nextId++, docId: null, source_file: "", institution_number: "", date: "", amount: null, include: true });
+  if (render) renderDonations();
+}
+$("#addReceipt").onclick = () => addReceipt();
+
+function renderDonationResult() {
+  const d = state.calc?.donations;
+  if (!d) return;
+  $("#donationTiles").innerHTML = `
+    <div class="tile"><div class="label">סה"כ מקבלות</div><div class="value">${fmt(d.total)}</div></div>
+    <div class="tile"><div class="label">תרומות דרך המעסיק (טופס 106)</div><div class="value">${fmt(d.via_employer)}</div></div>
+    <div class="tile"><div class="label">זיכוי משוער (35%)</div><div class="value">${fmt(d.credit)}</div></div>`;
+  $("#donationNotes").innerHTML =
+    d.notes.map((n) => `<li>${esc(n)}</li>`).join("") +
+    d.excluded.map((x) => `<li class="warn">${file(x.source_file)} לא נכללה: ${esc(x.reason)}</li>`).join("");
+}
+
+// ---------- calculation ----------
+function payload() {
+  const personal = {};
+  for (const form of [$("#personalForm"), $("#bankForm")])
+    for (const [k, v] of new FormData(form).entries()) personal[k] = String(v).trim();
+  return {
+    year: state.year,
+    employers: state.employers.map((e) => ({
+      source_file: e.source_file, employer_name: e.employer_name, employer_tax_file: e.employer_tax_file,
+      tax_year: e.tax_year, fields: Object.fromEntries(Object.entries(e.fields).filter(([, v]) => v !== null && v !== undefined)),
+    })),
+    receipts: state.receipts.filter((r) => r.amount).map((r) => ({ source_file: r.source_file, amount: r.amount, date: r.date, include: r.include })),
+    extra_points: state.extraPoints || 0,
+    personal,
+  };
+}
+
+let calcTimer;
+function refreshCalc() {
+  clearTimeout(calcTimer);
+  calcTimer = setTimeout(async () => {
+    const res = await fetch("/api/estimate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload()) });
+    if (!res.ok) return;
+    state.calc = await res.json();
+    renderDonationResult();
+    if (state.step === 5) renderResult();
+  }, 250);
+}
+
+// ---------- 5. summary ----------
+$("#extraPoints").addEventListener("input", (e) => { state.extraPoints = parseNum(e.target.value); refreshCalc(); });
+
+function renderSummary() {
+  renderMissing();
+  refreshCalc();
+}
+
+function renderResult() {
+  const e = state.calc.estimate;
+  const box = $("#result");
+  if (!e.income) {
+    box.className = "result none";
+    box.innerHTML = `<div class="sub">כדי לחשב, יש להזין הכנסה ומס שנוכה בשלב "הכנסות".</div>`;
+  } else if (e.refund > 0) {
+    box.className = "result refund";
+    box.innerHTML = `<div class="sub">החזר משוער</div><div class="big">${fmt(e.refund)}</div>
+      <div class="sub">נוכה ${fmt(e.tax_withheld)} · המס המחושב ${fmt(e.tax_due)}</div>`;
+  } else if (e.refund < 0) {
+    box.className = "result owe";
+    box.innerHTML = `<div class="sub">לפי החישוב נוכה פחות מס מהנדרש — הגשה עלולה ליצור חוב של</div>
+      <div class="big">${fmt(-e.refund)}</div><div class="sub">כדאי לבדוק לפני ההגשה</div>`;
+  } else {
+    box.className = "result none";
+    box.innerHTML = `<div class="sub">לפי החישוב אין החזר ואין חוב</div>`;
+  }
+  const num = (n) => new Intl.NumberFormat("he-IL").format(n);
+  const rows = e.brackets.map((b) => `<tr><td>${b.rate}% על ההכנסה שבין ${num(b.from)} ל-${num(b.to)} ₪</td><td class="amount">${fmt(b.tax)}</td></tr>`).join("");
+  $("#breakdown").innerHTML = `${rows}
+    <tr><td>מס יסף</td><td class="amount">${fmt(e.surtax)}</td></tr>
+    <tr><td>נקודות זיכוי (${e.credit_points})</td><td class="amount">${fmt(-e.credit_points_value)}</td></tr>
+    <tr><td>זיכוי בגין תרומות</td><td class="amount">${fmt(-e.donation_credit)}</td></tr>
+    <tr class="total"><td>המס המחושב</td><td class="amount">${fmt(e.tax_due)}</td></tr>`;
+}
+
+function renderMissing() {
+  const missing = [];
+  const form = $("#personalForm");
+  const need = { first_name: "שם פרטי", last_name: "שם משפחה", id_number: "מספר תעודת זהות", marital_status: "מצב משפחתי" };
+  for (const [k, label] of Object.entries(need)) if (!form.elements[k].value.trim()) missing.push(label);
+  const id = form.elements.id_number.value.trim();
+  if (id && !validIsraeliId(id)) missing.push("מספר תעודת זהות תקין");
+  if (!incomeTotals().income) missing.push("הכנסה ממשכורת");
+  $("#missing").innerHTML = missing.length ? `<li class="warn">חסרים פרטים: ${missing.join(", ")}</li>` : "";
+  $("#generate").disabled = missing.length > 0;
+}
+
+// Live ID validation
+const idInput = $("#personalForm [name=id_number]");
+idInput.addEventListener("input", () => { idInput.value = idInput.value.replace(/\D/g, ""); });
+idInput.addEventListener("blur", () => {
+  const v = idInput.value.trim();
+  const bad = v && !validIsraeliId(v);
+  idInput.classList.toggle("invalid", !!bad);
+  $(".err", idInput.parentElement).textContent = bad ? "מספר תעודת הזהות אינו תקין" : "";
+});
+$("#personalForm").addEventListener("input", () => { if (state.step === 5) renderMissing(); });
+
+$("#generate").addEventListener("click", async () => {
+  const btn = $("#generate");
+  btn.disabled = true;
+  btn.textContent = "מפיק...";
+  try {
+    const res = await fetch("/api/form135", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload()) });
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `form135_${state.year}.pdf`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $("#genNote").textContent = res.headers.get("X-Form-Mode") === "summary"
+      ? "עדיין אין תבנית של הטופס הרשמי לשנה זו, ולכן הופק דף ריכוז נתונים לפי קודים, להעתקה לטופס או להגשה המקוונת."
+      : "הטופס הרשמי מולא. יש לעבור עליו לפני ההגשה.";
+    toast("הקובץ ירד למחשב");
+  } catch (err) {
+    console.error(err);
+    toast("ההפקה נכשלה. נסו שוב.");
+  } finally {
+    btn.textContent = "הפקת PDF";
+    renderMissing();
+  }
+});
+
+// ---------- init ----------
+(async function init() {
+  state.meta = await (await fetch("/api/meta")).json();
+  autoYear();
+  go(1);
+})();

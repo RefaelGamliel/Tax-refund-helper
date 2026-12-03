@@ -28,7 +28,7 @@ class TaxEstimate:
     tax_withheld: Decimal
     refund: Decimal                   # positive = refund, negative = owe
     verified_params: bool
-    breakdown: list = field(default_factory=list)   # (bracket text, tax)
+    breakdown: list = field(default_factory=list)   # [{"from", "to", "rate", "tax"}]
 
 
 def bracket_tax(income, year):
@@ -42,7 +42,7 @@ def bracket_tax(income, year):
             break
         top = income if upper is None or income < upper else upper
         part = (top - lower) * Decimal(str(rate))
-        rows.append((f"{lower:,.0f}–{top:,.0f} ב-{round(rate * 100)}%", _r(part)))
+        rows.append({"from": _r(lower), "to": _r(top), "rate": round(rate * 100), "tax": _r(part)})
         tax += part
         if upper is None:
             break

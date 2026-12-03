@@ -1,0 +1,177 @@
+# webapp/server.py
+# Local-only API. Stateless: uploaded files are parsed and deleted immediately;
+# all user data lives in the browser and is sent back with each request.
+import os
+import tempfile
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import FastAPI, File, UploadFile
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from form135_builder.codes import FIELDS_106
+from form135_builder.final_report_builder import build_form135_data, render_form135
+from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
+from form135_builder.section_46_validator import summarize_donations
+from form135_builder.tax_calculator import estimate_refund
+from form135_builder.tax_years import RESIDENT_BASE_CREDIT_POINTS, TAX_YEARS, supported_years
+from orchestrator import document_classifier as dc
+from orchestrator.pipeline import process_file
+
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
+ISSUERS_HE = {"generic": "כללי", "hilan": "חילן", "malam_team": "מלם-תים",
+              "michpal": "מיכפל", "synel": "סינאל"}
+
+app = FastAPI(title="Tax Refund Helper")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(STATIC, "index.html"))
+
+
+# ---- serialization -------------------------------------------------------------
+def _num(x):
+    return None if x is None else float(x)
+
+
+def employer_json(e: EmployerYear):
+    return {
+        "source_file": os.path.basename(e.source_file), "employer_name": e.employer_name,
+        "employer_tax_file": e.employer_tax_file, "employee_id": e.employee_id,
+        "tax_year": e.tax_year, "issuer": e.issuer, "issuer_he": ISSUERS_HE.get(e.issuer, e.issuer),
+        "fields": {k: {"value": _num(f.value), "label": f.source_label, "confidence": f.confidence}
+                   for k, f in e.fields.items()},
+        "warnings": e.warnings,
+    }
+
+
+def receipt_json(r: DonationReceipt):
+    return {"source_file": os.path.basename(r.source_file), "amount": _num(r.amount), "date": r.date or "",
+            "tax_year": r.tax_year, "institution_number": r.institution_number,
+            "section_46": r.section_46_mentioned, "confidence": r.confidence, "warnings": r.warnings}
+
+
+@app.get("/api/meta")
+def meta():
+    return {
+        "years": [{"year": y, "verified": TAX_YEARS[y]["verified"]} for y in supported_years()],
+        "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
+        "base_credit_points": RESIDENT_BASE_CREDIT_POINTS,
+    }
+
+
+@app.post("/api/documents")
+async def documents(files: list[UploadFile] = File(...)):
+    results = []
+    for f in files:
+        name = os.path.basename(f.filename or "file")
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in ALLOWED_EXT:
+            results.append({"source_file": name, "doc_type": dc.UNKNOWN, "doc_type_he": "סוג קובץ לא נתמך",
+                            "error": "ניתן להעלות PDF או תמונה (JPG/PNG) בלבד"})
+            continue
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+            tmp.write(await f.read())
+            path = tmp.name
+        try:
+            doc = process_file(path, display_name=name)
+        finally:
+            os.unlink(path)
+        item = {"source_file": name, "doc_type": doc.doc_type,
+                "doc_type_he": dc.LABELS_HE[doc.doc_type], "error": doc.error}
+        if doc.doc_type == dc.FORM_106 and doc.parsed:
+            item["employer"] = employer_json(doc.parsed)
+        elif doc.doc_type == dc.DONATION_RECEIPT and doc.parsed:
+            item["receipt"] = receipt_json(doc.parsed)
+        results.append(item)
+    return results
+
+
+# ---- calculation requests --------------------------------------------------------
+class EmployerIn(BaseModel):
+    source_file: str = ""
+    employer_name: str = ""
+    employer_tax_file: str = ""
+    tax_year: Optional[int] = None
+    fields: dict[str, float] = {}
+
+
+class ReceiptIn(BaseModel):
+    source_file: str = ""
+    amount: float = 0
+    date: str = ""
+    include: bool = True
+
+
+class CalcIn(BaseModel):
+    year: int
+    employers: list[EmployerIn] = []
+    receipts: list[ReceiptIn] = []
+    extra_points: float = 0
+    personal: dict[str, str] = {}
+
+
+def _year_of(date_text):
+    parts = (date_text or "").replace(".", "/").replace("-", "/").split("/")
+    if len(parts) == 3 and parts[-1].isdigit():
+        y = int(parts[-1])
+        return y + 2000 if y < 100 else y
+    return None
+
+
+def _build(req: CalcIn):
+    employers = []
+    for e in req.employers:
+        if e.tax_year not in (None, req.year):
+            continue
+        emp = EmployerYear(source_file=e.source_file or "הזנה ידנית", employer_name=e.employer_name,
+                           employer_tax_file=e.employer_tax_file, tax_year=req.year)
+        for key, value in e.fields.items():
+            if key in FIELDS_106 and value:
+                emp.fields[key] = ExtractedField(key=key, value=Decimal(str(value)),
+                                                 source_file=emp.source_file)
+        employers.append(emp)
+    receipts = [DonationReceipt(source_file=r.source_file or "הזנה ידנית", amount=Decimal(str(r.amount)),
+                                date=r.date, tax_year=_year_of(r.date))
+                for r in req.receipts if r.include and r.amount]
+    income = sum((e.amount("taxable_income") for e in employers), Decimal(0))
+    withheld = sum((e.amount("tax_withheld") for e in employers), Decimal(0))
+    via_employer = sum((e.amount("donations_106") for e in employers), Decimal(0))
+    summary = summarize_donations(receipts, req.year, income, via_employer)
+    est = estimate_refund(req.year, income, withheld,
+                          credit_points=RESIDENT_BASE_CREDIT_POINTS + req.extra_points,
+                          donation_credit=summary.credit)
+    return employers, summary, est, via_employer
+
+
+@app.post("/api/estimate")
+def estimate(req: CalcIn):
+    _, s, est, via_employer = _build(req)
+    return {
+        "donations": {"total": _num(s.total), "via_employer": _num(via_employer), "eligible": _num(s.eligible),
+                      "credit": _num(s.credit), "notes": s.notes,
+                      "excluded": [{"source_file": r.source_file, "reason": why} for r, why in s.excluded]},
+        "estimate": {"income": _num(est.income), "gross_tax": _num(est.gross_tax), "surtax": _num(est.surtax),
+                     "credit_points": est.credit_points, "credit_points_value": _num(est.credit_points_value),
+                     "donation_credit": _num(est.donation_credit), "tax_due": _num(est.tax_due),
+                     "tax_withheld": _num(est.tax_withheld), "refund": _num(est.refund),
+                     "verified": est.verified_params,
+                     "brackets": [{k: _num(v) for k, v in b.items()} for b in est.breakdown]},
+    }
+
+
+@app.post("/api/form135")
+def form135(req: CalcIn):
+    employers, s, est, _ = _build(req)
+    known = PersonalDetails.__dataclass_fields__
+    personal = PersonalDetails(**{k: v for k, v in req.personal.items() if k in known})
+    data = build_form135_data(req.year, personal, employers, s, est)
+    pdf, mode = render_form135(data)
+    return Response(pdf, media_type="application/pdf",
+                    headers={"X-Form-Mode": mode,
+                             "Content-Disposition": f'attachment; filename="form135_{req.year}.pdf"'})

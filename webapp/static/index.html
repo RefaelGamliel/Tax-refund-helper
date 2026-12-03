@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>הכנת טופס 135 — בקשה להחזר מס</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">135</span>
+    <div>
+      <h1>הכנת טופס 135</h1>
+      <p>בקשה להחזר מס לשכירים — בלי להכיר את הקודים</p>
+    </div>
+  </div>
+  <div class="privacy">🔒 כל המידע נשאר במחשב שלך</div>
+</header>
+
+<nav class="stepper" id="stepper"></nav>
+
+<main>
+  <!-- 1. documents -->
+  <section class="step" data-step="1" data-title="מסמכים">
+    <div class="card">
+      <h2>העלאת מסמכים</h2>
+      <p class="muted">טופסי 106 מכל המעסיקים וקבלות על תרומות. אפשר להעלות כמה קבצים יחד, בפורמט PDF או תמונה.</p>
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png" hidden>
+        <span class="dz-icon">⬆</span>
+        <strong>גרירת קבצים לכאן</strong>
+        <span class="muted">או לחיצה לבחירה מהמחשב</span>
+      </label>
+      <ul class="doclist" id="docList"></ul>
+      <p class="muted small" id="noDocsHint">אין מסמכים? אפשר להמשיך ולהזין את הנתונים ידנית.</p>
+    </div>
+    <div class="actions"><span></span><button class="btn primary" data-next>המשך</button></div>
+  </section>
+
+  <!-- 2. income -->
+  <section class="step" data-step="2" data-title="הכנסות" hidden>
+    <div class="card">
+      <div class="row-between">
+        <h2>הכנסות וניכויים</h2>
+        <label class="inline-field">שנת המס
+          <select id="yearSelect"></select>
+        </label>
+      </div>
+      <div class="alert warn" id="yearWarning" hidden></div>
+      <div class="alert info" id="otherYears" hidden></div>
+      <p class="muted">הסכומים נשלפו מטופסי 106. אפשר לתקן כל ערך — מתחת לכל שדה מופיע מה נמצא בטופס.</p>
+      <div id="employers"></div>
+      <button class="btn ghost" id="addEmployer">+ הוספת מעסיק ידנית</button>
+    </div>
+    <div class="totals" id="incomeTotals"></div>
+    <div class="actions"><button class="btn" data-prev>חזרה</button><button class="btn primary" data-next>המשך</button></div>
+  </section>
+
+  <!-- 3. donations -->
+  <section class="step" data-step="3" data-title="תרומות" hidden>
+    <div class="card">
+      <h2>תרומות (סעיף 46)</h2>
+      <p class="muted">תרומה למוסד מוכר מזכה ב-35% מסכומה. הקבלות שהועלו מופיעות כאן, ואפשר להוסיף קבלות ידנית.</p>
+      <table class="table" id="donationTable">
+        <thead><tr><th>לכלול</th><th style="min-width:150px">קובץ / מוסד</th><th>מספר מוסד</th><th>תאריך</th><th>סכום (₪)</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <button class="btn ghost" id="addReceipt">+ הוספת קבלה</button>
+      <div class="tiles" id="donationTiles"></div>
+      <ul class="notes" id="donationNotes"></ul>
+    </div>
+    <div class="actions"><button class="btn" data-prev>חזרה</button><button class="btn primary" data-next>המשך</button></div>
+  </section>
+
+  <!-- 4. personal -->
+  <section class="step" data-step="4" data-title="פרטים אישיים" hidden>
+    <div class="card">
+      <h2>פרטים אישיים</h2>
+      <form class="grid" id="personalForm" autocomplete="off" novalidate>
+        <label><span>שם פרטי <span class="req">*</span></span><input name="first_name" required placeholder="לדוגמה: ישראל"></label>
+        <label><span>שם משפחה <span class="req">*</span></span><input name="last_name" required placeholder="לדוגמה: ישראלי"></label>
+        <label><span>מספר תעודת זהות <span class="req">*</span></span><input name="id_number" required inputmode="numeric" maxlength="9" dir="ltr" placeholder="9 ספרות"><small class="err"></small></label>
+        <label><span>תאריך לידה</span><input name="birth_date" type="date"></label>
+        <label><span>מצב משפחתי <span class="req">*</span></span>
+          <select name="marital_status" required>
+            <option value="" disabled selected>בחירה מהרשימה</option>
+            <option>רווק/ה</option><option>נשוי/אה</option><option>גרוש/ה</option><option>אלמן/ה</option><option>פרוד/ה</option>
+          </select>
+        </label>
+        <label><span>טלפון</span><input name="phone" inputmode="tel" dir="ltr" placeholder="050-0000000"></label>
+        <label class="wide"><span>רחוב ומספר בית</span><input name="address" placeholder="לדוגמה: הרצל 10"></label>
+        <label><span>יישוב</span><input name="city" placeholder="לדוגמה: ירושלים"></label>
+        <label><span>מיקוד</span><input name="zip_code" inputmode="numeric" maxlength="7" dir="ltr" placeholder="7 ספרות"></label>
+      </form>
+      <h3>חשבון בנק לקבלת ההחזר</h3>
+      <form class="grid" id="bankForm" autocomplete="off">
+        <label><span>בנק</span><input name="bank_name" placeholder="שם הבנק או מספרו"></label>
+        <label><span>סניף</span><input name="bank_branch" inputmode="numeric" dir="ltr" placeholder="3 ספרות"></label>
+        <label><span>מספר חשבון</span><input name="bank_account" inputmode="numeric" dir="ltr" placeholder="מספר החשבון"></label>
+      </form>
+    </div>
+    <div class="actions"><button class="btn" data-prev>חזרה</button><button class="btn primary" data-next>המשך</button></div>
+  </section>
+
+  <!-- 5. summary -->
+  <section class="step" data-step="5" data-title="סיכום והפקה" hidden>
+    <div class="card">
+      <h2>בדיקת כדאיות</h2>
+      <label class="inline-field">נקודות זיכוי מעבר ל-2.25 הבסיסיות
+        <input id="extraPoints" type="number" min="0" step="0.25" dir="ltr" placeholder="0">
+      </label>
+      <p class="muted small">למשל בגלל ילדים, תואר אקדמי או שחרור משירות. אם לא ידוע — אפשר להשאיר ריק.</p>
+      <div class="result" id="result"></div>
+      <details class="breakdown">
+        <summary>פירוט החישוב</summary>
+        <table class="table compact" id="breakdown"></table>
+      </details>
+      <p class="muted small">ההערכה פשוטה: היא לא כוללת זיכויים על פנסיה וביטוח חיים, הכנסות מהון ועוד, ולכן ייתכן שההחזר בפועל גבוה יותר. לבדיקה מלאה כדאי להשוות לסימולטור של רשות המסים.</p>
+    </div>
+    <div class="card">
+      <h2>הפקת טופס 135</h2>
+      <ul class="notes" id="missing"></ul>
+      <button class="btn primary big" id="generate">הפקת PDF</button>
+      <p class="muted small" id="genNote"></p>
+    </div>
+    <div class="actions"><button class="btn" data-prev>חזרה</button><span></span></div>
+  </section>
+</main>
+
+<footer>הכלי הוא עזר בלבד ואינו מהווה ייעוץ מס. יש לבדוק את כל הנתונים לפני ההגשה.</footer>
+<div class="toast" id="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

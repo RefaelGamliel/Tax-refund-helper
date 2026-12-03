@@ -1,4 +1,7 @@
-streamlit>=1.46
+fastapi
+uvicorn
+python-multipart
+httpx
 pdfplumber
 pytesseract
 pdf2image
