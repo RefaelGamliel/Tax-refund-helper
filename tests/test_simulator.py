@@ -38,3 +38,33 @@ def test_fill_saved_page():
         assert page.is_checked("#ravak")
         assert missing == ["999"]
         browser.close()
+
+
+@pytest.mark.skipif(not os.path.exists(FIXTURE), reason="no fixture")
+def test_second_click_replaces_session(monkeypatch):
+    import time
+
+    pytest.importorskip("playwright.sync_api")
+    from simulator import official
+
+    path = _chromium_path()
+    monkeypatch.setattr(official, "_launch",
+                        lambda p: p.chromium.launch(executable_path=path) if path else p.chromium.launch())
+    monkeypatch.setattr(official, "simulator_url", lambda year: "file://" + FIXTURE)
+
+    def wait_for(status, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            if official.status()["status"] == status:
+                return True
+            time.sleep(0.2)
+        return False
+
+    assert official.start_in_background(2022, {"158": 1000}, False)
+    assert wait_for("filled")
+    first = official._state["thread"]
+    assert official.start_in_background(2022, {"158": 2000}, True)   # second click: never "busy"
+    assert not first.is_alive()
+    assert wait_for("filled")
+    official._state["stop"].set()
+    official._state["thread"].join(timeout=10)

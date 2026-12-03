@@ -489,8 +489,6 @@ async function openSimulator() {
     $("#simNote").appendChild(actionButton("התקנה עכשיו", installPlaywright));
     $("#simNote").insertAdjacentHTML("beforeend",
       `<div class="small" style="margin-top:8px">או ידנית בטרמינל: <bdi class="file">"${esc(r.python)}" -m pip install playwright</bdi></div>`);
-  } else if (!r.started) {
-    simNote("הסימולטור כבר פתוח בחלון אחר.");
   } else {
     simNote(`נפתח חלון חדש עם הסימולטור לשנת ${state.year}. אם מופיע תפריט בחירת שנה — בחרו את השנה, והסכומים ימולאו מעצמם.`);
     pollSimulator();
@@ -514,11 +512,21 @@ async function installBrowser() {
 
 async function pollSimulator() {
   const r = await (await fetch("/api/simulator/status")).json();
-  if (r.status === "running") return setTimeout(pollSimulator, 2000);
+  const live = {
+    launching: "פותח דפדפן...",
+    loading: "טוען את אתר רשות המסים...",
+    waiting_for_form: `החלון נפתח. אם מופיע תפריט או דף פתיחה — בחרו בו את דו"ח השכירים לשנת ${state.year}, והסכומים ימולאו מעצמם.`,
+    filled: "הסכומים מולאו בסימולטור. השלימו את מה שחסר ולחצו שם על \"חישוב\".",
+  }[r.status];
+  if (live) { simNote(live); return setTimeout(pollSimulator, 1500); }
+  if (r.status === "closed") return simNote("חלון הסימולטור נסגר.");
   if (r.status !== "error") return;
   if (r.detail === "browser_missing") {
     simNote("לא נמצא דפדפן Chrome במחשב. אפשר להתקין את Google Chrome, או להוריד דפדפן מתאים בלחיצה:");
     $("#simNote").appendChild(actionButton("הורדת דפדפן", installBrowser));
+  } else if (String(r.detail).startsWith("form_not_found")) {
+    simNote(`הטופס של הסימולטור לא הופיע תוך 5 דקות, ולכן הסכומים לא מולאו. אפשר ללחוץ שוב על הכפתור.
+      <div class="small">הכתובת שנפתחה: <bdi class="file">${esc(String(r.detail).replace("form_not_found: ", ""))}</bdi></div>`);
   } else {
     simNote(`החלון נסגר או שהאתר לא נטען כמצופה. אפשר לנסות שוב.<div class="small">פרטים: <bdi class="file">${esc(r.detail)}</bdi></div>`);
   }
