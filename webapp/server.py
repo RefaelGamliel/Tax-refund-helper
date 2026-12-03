@@ -175,3 +175,30 @@ def form135(req: CalcIn):
     return Response(pdf, media_type="application/pdf",
                     headers={"X-Form-Mode": mode,
                              "Content-Disposition": f'attachment; filename="form135_{req.year}.pdf"'})
+
+
+# ---- official simulator ------------------------------------------------------------
+@app.post("/api/simulator")
+def open_official_simulator(req: CalcIn):
+    """Opens the Tax Authority simulator in a browser window on this computer, pre-filled.
+    Only amounts by code and marital status are sent to the site."""
+    from simulator import official
+    employers, s, est, _ = _build(req)
+    data = build_form135_data(req.year, PersonalDetails(), employers, s)
+    codes = {k: float(v) for k, v in data.codes.items() if v}
+    if "042" in codes:
+        codes.setdefault("040", codes["042"])
+    status = req.personal.get("marital_status", "")
+    married = True if status == "נשוי/אה" else (False if status else None)
+    try:
+        import playwright  # noqa: F401
+    except ImportError:
+        return {"started": False, "error": "playwright_missing"}
+    started = official.start_in_background(req.year, codes, married)
+    return {"started": started, "codes": sorted(codes), "url": official.simulator_url(req.year)}
+
+
+@app.get("/api/simulator/status")
+def simulator_status():
+    from simulator import official
+    return official.status()

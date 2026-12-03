@@ -160,3 +160,5 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 
   .stepper .label { display: none; }
   .card { padding: 18px; }
 }
+
+.steps-list { margin: 0 0 14px; padding-inline-start: 20px; }

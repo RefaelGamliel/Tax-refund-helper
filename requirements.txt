@@ -11,3 +11,4 @@ python-bidi
 reportlab
 pypdf
 pytest
+playwright

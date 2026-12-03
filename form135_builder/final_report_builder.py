@@ -184,8 +184,15 @@ def fill_official_template(data: Form135Data, template_path, field_map_path) -> 
 
 
 def render_form135(data: Form135Data):
-    """Returns (pdf_bytes, mode) where mode is 'official' or 'summary'."""
-    template, fmap = template_paths(data.tax_year)
-    if os.path.exists(template) and os.path.exists(fmap):
-        return fill_official_template(data, template, fmap), "official"
+    """Returns (pdf_bytes, mode).
+
+    mode: 'official' — the official form of that year, filled
+          'official_adapted' — the official form of another year, year replaced
+          'summary' — no template available; a summary sheet by code
+    """
+    from .official_form import pick_template, render_official
+    template_year = pick_template(data.tax_year)
+    if template_year is not None:
+        pdf = render_official(data, template_year)
+        return pdf, "official" if template_year == data.tax_year else "official_adapted"
     return render_summary_pdf(data), "summary"

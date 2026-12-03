@@ -104,4 +104,21 @@ def test_end_to_end_pdf(form106, receipt):
     assert data.codes["042"] == Decimal(21560)
     assert data.codes["037"] == Decimal(600) + Decimal("1800.00")
     pdf, mode = render_form135(data)
+    assert mode == "official_adapted" and pdf.startswith(b"%PDF")   # 2019 template, year replaced
+    import io
+    import pdfplumber
+    with pdfplumber.open(io.BytesIO(pdf)) as doc:
+        assert len(doc.pages) == 2
+        p1 = doc.pages[0].extract_text()
+        p2 = doc.pages[1].extract_text()
+    # The original "2019" stays in the text layer underneath a cover patch (visually hidden)
+    assert "185,432" in p1 and "2024" in p1
+    assert "21,560" in p2 and "2,400" in p2
+
+
+def test_summary_when_no_template(monkeypatch):
+    from form135_builder import official_form
+    monkeypatch.setattr(official_form, "available_templates", lambda: [])
+    data = build_form135_data(2024, PersonalDetails(), [], None, None)
+    pdf, mode = render_form135(data)
     assert mode == "summary" and pdf.startswith(b"%PDF")

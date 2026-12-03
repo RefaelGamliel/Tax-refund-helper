@@ -446,9 +446,12 @@ $("#generate").addEventListener("click", async () => {
     a.download = `form135_${state.year}.pdf`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    $("#genNote").textContent = res.headers.get("X-Form-Mode") === "summary"
-      ? "עדיין אין תבנית של הטופס הרשמי לשנה זו, ולכן הופק דף ריכוז נתונים לפי קודים, להעתקה לטופס או להגשה המקוונת."
-      : "הטופס הרשמי מולא. יש לעבור עליו לפני ההגשה.";
+    const mode = res.headers.get("X-Form-Mode");
+    $("#genNote").textContent = {
+      official: "הטופס הרשמי מולא. יש לעבור עליו, לסמן את המשבצות הרלוונטיות בחלק א' ולחתום לפני ההגשה.",
+      official_adapted: `הטופס מולא על גבי הטופס הרשמי, עם עדכון השנה ל-${state.year}. יש לעבור עליו, לסמן את המשבצות הרלוונטיות בחלק א' ולחתום לפני ההגשה.`,
+      summary: "עדיין אין תבנית של הטופס הרשמי, ולכן הופק דף ריכוז נתונים לפי קודים.",
+    }[mode] || "";
     toast("הקובץ ירד למחשב");
   } catch (err) {
     console.error(err);
@@ -458,6 +461,29 @@ $("#generate").addEventListener("click", async () => {
     renderMissing();
   }
 });
+
+// ---------- official simulator ----------
+$("#openSimulator").addEventListener("click", async () => {
+  const note = $("#simNote");
+  if (!incomeTotals().income) { note.textContent = "יש להזין קודם הכנסה ומס שנוכה בשלב \"הכנסות\"."; return; }
+  note.textContent = "פותח את הסימולטור...";
+  const res = await fetch("/api/simulator", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload()) });
+  const r = await res.json();
+  if (r.error === "playwright_missing") {
+    note.innerHTML = 'כדי להשתמש בסימולטור צריך להתקין רכיב אחד. בטרמינל: <bdi class="file">pip install playwright</bdi> ולהפעיל מחדש.';
+  } else if (!r.started) {
+    note.textContent = "הסימולטור כבר פתוח בחלון אחר.";
+  } else {
+    note.innerHTML = `נפתח חלון חדש עם הסימולטור לשנת ${state.year}. אם מופיע תפריט בחירת שנה — בחרו את השנה, והסכומים ימולאו מעצמם.`;
+    pollSimulator();
+  }
+});
+
+async function pollSimulator() {
+  const r = await (await fetch("/api/simulator/status")).json();
+  if (r.status === "running") return setTimeout(pollSimulator, 2000);
+  if (r.status === "error") $("#simNote").textContent = "החלון נסגר או שהאתר לא נטען כמצופה. אפשר לנסות שוב.";
+}
 
 // ---------- init ----------
 (async function init() {
