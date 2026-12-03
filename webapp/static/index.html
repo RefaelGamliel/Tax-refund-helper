@@ -82,18 +82,41 @@
         <label><span>שם פרטי <span class="req">*</span></span><input name="first_name" required placeholder="לדוגמה: ישראל"></label>
         <label><span>שם משפחה <span class="req">*</span></span><input name="last_name" required placeholder="לדוגמה: ישראלי"></label>
         <label><span>מספר תעודת זהות <span class="req">*</span></span><input name="id_number" required inputmode="numeric" maxlength="9" dir="ltr" placeholder="9 ספרות"><small class="err"></small></label>
-        <label><span>תאריך לידה</span><input name="birth_date" type="date"></label>
-        <label><span>מצב משפחתי <span class="req">*</span></span>
+        <label><span>תאריך לידה <span class="req">*</span></span><input name="birth_date" type="date" required></label>
+        <label><span>מין <span class="req">*</span></span>
+          <select name="sex" required>
+            <option value="" disabled selected>בחירה מהרשימה</option>
+            <option>זכר</option><option>נקבה</option>
+          </select>
+        </label>
+        <label><span>מצב משפחתי בשנת המס <span class="req">*</span></span>
           <select name="marital_status" required>
             <option value="" disabled selected>בחירה מהרשימה</option>
             <option>רווק/ה</option><option>נשוי/אה</option><option>גרוש/ה</option><option>אלמן/ה</option><option>פרוד/ה</option>
           </select>
+          <small class="hint">המצב ב-31 בדצמבר של שנת המס, לא המצב היום.</small>
         </label>
         <label><span>טלפון</span><input name="phone" inputmode="tel" dir="ltr" placeholder="050-0000000"></label>
         <label class="wide"><span>רחוב ומספר בית</span><input name="address" placeholder="לדוגמה: הרצל 10"></label>
         <label><span>יישוב</span><input name="city" placeholder="לדוגמה: ירושלים"></label>
         <label><span>מיקוד</span><input name="zip_code" inputmode="numeric" maxlength="7" dir="ltr" placeholder="7 ספרות"></label>
       </form>
+      <div id="spouseSection" hidden>
+        <h3>פרטי בן/בת הזוג</h3>
+        <p class="muted small">נדרשים לטופס ולסימולטור כשהיית נשוי/אה בשנת המס.</p>
+        <form class="grid" id="spouseForm" autocomplete="off" novalidate>
+          <label><span>שם פרטי</span><input name="spouse_first_name" placeholder="שם פרטי"></label>
+          <label><span>שם משפחה</span><input name="spouse_last_name" placeholder="שם משפחה"></label>
+          <label><span>מספר תעודת זהות</span><input name="spouse_id_number" inputmode="numeric" maxlength="9" dir="ltr" placeholder="9 ספרות"><small class="err"></small></label>
+          <label><span>תאריך לידה <span class="req">*</span></span><input name="spouse_birth_date" type="date"></label>
+          <label><span>מין <span class="req">*</span></span>
+            <select name="spouse_sex">
+              <option value="" disabled selected>בחירה מהרשימה</option>
+              <option>זכר</option><option>נקבה</option>
+            </select>
+          </label>
+        </form>
+      </div>
       <h3>חשבון בנק לקבלת ההחזר</h3>
       <form class="grid" id="bankForm" autocomplete="off">
         <label><span>בנק</span><input name="bank_name" placeholder="שם הבנק או מספרו"></label>
@@ -121,7 +144,7 @@
     </div>
     <div class="card">
       <h2>בדיקה בסימולטור של רשות המסים</h2>
-      <p class="muted">ייפתח חלון דפדפן עם הסימולטור הרשמי, והסכומים לפי הקודים ימולאו בו אוטומטית. לסימולטור נשלחים רק סכומים ומצב משפחתי — בלי שם ובלי מספר זהות.</p>
+      <p class="muted">ייפתח חלון דפדפן עם הסימולטור הרשמי, והסכומים לפי הקודים ימולאו בו אוטומטית. לסימולטור נשלחים רק הסכומים, המצב המשפחתי, המין ושנת וחודש הלידה — בלי שמות ובלי מספרי זהות.</p>
       <ol class="muted small steps-list">
         <li>בדקו שהסכומים שמולאו נכונים.</li>
         <li>השלימו בסימולטור את מה שחסר (למשל ילדים ונקודות זיכוי).</li>

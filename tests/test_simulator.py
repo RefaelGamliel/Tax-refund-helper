@@ -89,3 +89,33 @@ def test_finds_year_link_on_main_page():
         page.goto("https://sim.test/main.aspx")
         assert not _open_year_from_main(page, 2019)
         browser.close()
+
+
+def test_people_from_personal():
+    from simulator.official import people_from_personal
+    single = people_from_personal({"birth_date": "1990-05-17", "sex": "זכר", "marital_status": "רווק/ה",
+                                   "spouse_birth_date": "1991-01-01", "first_name": "x", "id_number": "1"})
+    assert single == {"filer": {"year": "1990", "month": "5", "sex": "זכר"}}
+    married = people_from_personal({"birth_date": "1990-05-17", "sex": "זכר", "marital_status": "נשוי/אה",
+                                    "spouse_birth_date": "1992-11-02", "spouse_sex": "נקבה"})
+    assert married["spouse"] == {"year": "1992", "month": "11", "sex": "נקבה"}
+
+
+@pytest.mark.skipif(not os.path.exists(FIXTURE), reason="no fixture")
+def test_fill_people_on_saved_page():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        path = _chromium_path()
+        browser = p.chromium.launch(executable_path=path) if path else p.chromium.launch()
+        page = browser.new_page()
+        page.route("**/*", lambda r: r.abort() if not r.request.url.startswith("file:") else r.continue_())
+        page.goto("file://" + FIXTURE)
+        people = {"filer": {"year": "1990", "month": "5", "sex": "זכר"},
+                  "spouse": {"year": "1992", "month": "11", "sex": "נקבה"}}
+        fill_page(page, {"158": 1}, married=True, wait_ms=5000, people=people)
+        assert page.is_checked("#nasui")
+        assert page.input_value("#ledabzr") == "1990" and page.input_value("#ledambzr") == "5"
+        assert page.is_checked("#male")
+        assert page.input_value("#ledabz") == "1992" and page.input_value("#ledambz") == "11"
+        assert page.is_checked("#femaleBz")
+        browser.close()

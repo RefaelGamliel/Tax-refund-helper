@@ -3,7 +3,8 @@
 # window on the user's computer and pre-fills the amounts by Form 135 code.
 #
 # The simulator names its fields after the form codes (txt158, txt042, ...),
-# so filling is a direct mapping. Only amounts and marital status are sent —
+# so filling is a direct mapping. Sent: amounts, marital status, sex and birth
+# year/month of each spouse —
 # no name or ID number. The user reviews, completes anything else (children,
 # credit points, etc.) and clicks "חישוב" themselves.
 #
@@ -81,11 +82,54 @@ def _wait(page, stop, predicate, timeout_s):
         page.wait_for_timeout(500)
 
 
-def fill_page(page, codes: dict, married: bool | None, year: int | None = None, wait_ms: int = 300_000, stop=None):
+# Simulator field ids for personal details. "bzr" = the registered spouse (the filer), "bz" = the other spouse.
+PERSON_FIELDS = {
+    "filer":  {"year": "#ledabzr", "month": "#ledambzr", "sex": {"זכר": "#male", "נקבה": "#female"}},
+    "spouse": {"year": "#ledabz",  "month": "#ledambz",  "sex": {"זכר": "#maleBz", "נקבה": "#femaleBz"}},
+}
+
+
+def people_from_personal(personal: dict) -> dict:
+    """Only what the simulator needs: birth year/month and sex. No names or ID numbers."""
+    def one(birth, sex):
+        y, m = (str(birth or "").split("-") + ["", ""])[:2]
+        return {"year": y if len(y) == 4 else "", "month": m.lstrip("0") if m else "", "sex": sex or ""}
+    people = {"filer": one(personal.get("birth_date"), personal.get("sex"))}
+    if personal.get("marital_status") == "נשוי/אה":
+        people["spouse"] = one(personal.get("spouse_birth_date"), personal.get("spouse_sex"))
+    return people
+
+
+def _fill_people(page, people: dict):
+    for who, info in (people or {}).items():
+        ids = PERSON_FIELDS[who]
+        for key in ("year", "month"):
+            sel = ids[key]
+            if info.get(key) and page.locator(sel).count():
+                try:
+                    page.fill(sel, str(info[key]), timeout=3000)
+                    page.dispatch_event(sel, "blur")
+                except Exception:
+                    pass   # field disabled on this page version
+        sel = ids["sex"].get(info.get("sex", ""))
+        if sel and page.locator(sel).count():
+            try:
+                page.check(sel, timeout=3000)
+            except Exception:
+                pass
+
+
+def fill_page(page, codes: dict, married: bool | None, year: int | None = None, wait_ms: int = 300_000, stop=None,
+              people: dict | None = None):
     """Fill an already-open simulator page. Waits (up to wait_ms) for the form to appear,
     so the user can navigate through the site's menu if the direct link redirects."""
     if not _wait(page, stop, lambda: page.locator("#txt158").count() > 0, wait_ms / 1000):
         raise TimeoutError(f"form_not_found: {page.url}")
+    if married is not None:          # first: selecting "married" enables the spouse fields
+        radio = "#nasui" if married else "#ravak"
+        if page.locator(radio).count():
+            page.check(radio)
+    _fill_people(page, people)
     filled, missing = [], []
     for code, value in codes.items():
         sel = f"#txt{code}"
@@ -95,10 +139,6 @@ def fill_page(page, codes: dict, married: bool | None, year: int | None = None, 
         page.fill(sel, str(int(round(float(value)))))
         page.dispatch_event(sel, "blur")
         filled.append(code)
-    if married is not None:
-        radio = "#nasui" if married else "#ravak"
-        if page.locator(radio).count():
-            page.check(radio)
     if filled:
         page.locator(f"#txt{filled[0]}").scroll_into_view_if_needed()
     return filled, missing
@@ -118,7 +158,8 @@ def _set(status, detail=""):
     _state.update(status=status, detail=detail)
 
 
-def open_simulator(year: int, codes: dict, married: bool | None, url: str | None = None, stop=None):
+def open_simulator(year: int, codes: dict, married: bool | None, url: str | None = None, stop=None,
+                   people: dict | None = None):
     """Blocking: opens the browser, fills the form, and keeps the window open until the user
     closes it or a new session is requested."""
     from playwright.sync_api import sync_playwright
@@ -143,7 +184,7 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
                     if _is_error_page(page):
                         raise RuntimeError(f"year_unavailable: {year}")
             _set("waiting_for_form", page.url)
-            filled, missing = fill_page(page, codes, married, year, stop=stop)
+            filled, missing = fill_page(page, codes, married, year, stop=stop, people=people)
             _set("filled", f"filled={len(filled)} missing={','.join(missing)}")
             _wait(page, stop, lambda: False, timeout_s=10 ** 9)   # until closed / replaced
             return filled, missing
@@ -154,7 +195,7 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
                 pass
 
 
-def start_in_background(year, codes, married):
+def start_in_background(year, codes, married, people=None):
     """Used by the local web server. A previous session (if any) is closed first, so the
     button always opens a fresh, pre-filled window."""
     old, old_stop = _state.get("thread"), _state.get("stop")
@@ -165,7 +206,7 @@ def start_in_background(year, codes, married):
 
     def run():
         try:
-            open_simulator(year, codes, married, stop=stop)
+            open_simulator(year, codes, married, stop=stop, people=people)
             _set("closed")
         except Cancelled:
             if not stop.is_set():

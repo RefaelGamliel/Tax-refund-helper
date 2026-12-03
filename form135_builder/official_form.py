@@ -124,6 +124,8 @@ def render_official(data, template_year=None) -> bytes:
     # personal details
     t = layout["text"]
     for key, spec in t.items():
+        if key.startswith("spouse_") and p.get("marital_status") != "נשוי/אה":
+            continue
         value = {
             "id_number_p2": p.get("id_number"),
             "bank_number": p.get("bank_name") if str(p.get("bank_name", "")).strip().isdigit() else "",
@@ -132,13 +134,17 @@ def render_official(data, template_year=None) -> bytes:
         }.get(key, p.get(key))
         text_right(spec["page"], spec["x"], spec["y"], value, ltr=spec.get("ltr", False))
 
-    bd = layout.get("birth_date")
-    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(p.get("birth_date") or ""))
-    if bd and m:
-        c = canvases[bd["page"]]
-        c.setFont("F135", 9)
-        for part, key in ((m.group(3), "day_x"), (m.group(2), "month_x"), (m.group(1), "year_x")):
-            c.drawCentredString(bd[key], y_of(bd["page"], bd["y"]), part)
+    married = p.get("marital_status") == "נשוי/אה"
+    for layout_key, value_key in (("birth_date", "birth_date"), ("spouse_birth_date", "spouse_birth_date")):
+        bd = layout.get(layout_key)
+        if layout_key.startswith("spouse") and not married:
+            continue
+        m = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(p.get(value_key) or ""))
+        if bd and m:
+            c = canvases[bd["page"]]
+            c.setFont("F135", 9 if layout_key == "birth_date" else 8.5)
+            for part, key in ((m.group(3), "day_x"), (m.group(2), "month_x"), (m.group(1), "year_x")):
+                c.drawCentredString(bd[key], y_of(bd["page"], bd["y"]), part)
 
     ms = layout.get("marital_status")
     if ms and p.get("marital_status") in ms["boxes"]:

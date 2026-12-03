@@ -352,7 +352,9 @@ function renderDonationResult() {
 // ---------- calculation ----------
 function payload() {
   const personal = {};
-  for (const form of [$("#personalForm"), $("#bankForm")])
+  const forms = [$("#personalForm"), $("#bankForm")];
+  if (isMarried()) forms.push($("#spouseForm"));
+  for (const form of forms)
     for (const [k, v] of new FormData(form).entries()) personal[k] = String(v).trim();
   return {
     year: state.year,
@@ -413,28 +415,44 @@ function renderResult() {
     <tr class="total"><td>המס המחושב</td><td class="amount">${fmt(e.tax_due)}</td></tr>`;
 }
 
+const isMarried = () => $("#personalForm").elements.marital_status.value === "נשוי/אה";
+
 function renderMissing() {
   const missing = [];
+  const check = (form, need) => {
+    for (const [k, label] of Object.entries(need)) if (!form.elements[k].value.trim()) missing.push(label);
+  };
   const form = $("#personalForm");
-  const need = { first_name: "שם פרטי", last_name: "שם משפחה", id_number: "מספר תעודת זהות", marital_status: "מצב משפחתי" };
-  for (const [k, label] of Object.entries(need)) if (!form.elements[k].value.trim()) missing.push(label);
+  check(form, { first_name: "שם פרטי", last_name: "שם משפחה", id_number: "מספר תעודת זהות",
+                birth_date: "תאריך לידה", sex: "מין", marital_status: "מצב משפחתי בשנת המס" });
   const id = form.elements.id_number.value.trim();
   if (id && !validIsraeliId(id)) missing.push("מספר תעודת זהות תקין");
+  if (isMarried()) {
+    const sp = $("#spouseForm");
+    check(sp, { spouse_birth_date: "תאריך לידה של בן/בת הזוג", spouse_sex: "מין של בן/בת הזוג" });
+    const sid = sp.elements.spouse_id_number.value.trim();
+    if (sid && !validIsraeliId(sid)) missing.push("מספר זהות תקין של בן/בת הזוג");
+  }
   if (!incomeTotals().income) missing.push("הכנסה ממשכורת");
   $("#missing").innerHTML = missing.length ? `<li class="warn">חסרים פרטים: ${missing.join(", ")}</li>` : "";
   $("#generate").disabled = missing.length > 0;
 }
 
-// Live ID validation
-const idInput = $("#personalForm [name=id_number]");
-idInput.addEventListener("input", () => { idInput.value = idInput.value.replace(/\D/g, ""); });
-idInput.addEventListener("blur", () => {
-  const v = idInput.value.trim();
-  const bad = v && !validIsraeliId(v);
-  idInput.classList.toggle("invalid", !!bad);
-  $(".err", idInput.parentElement).textContent = bad ? "מספר תעודת הזהות אינו תקין" : "";
+// Live ID validation (filer and spouse)
+for (const idInput of $$("[name=id_number], [name=spouse_id_number]")) {
+  idInput.addEventListener("input", () => { idInput.value = idInput.value.replace(/\D/g, ""); });
+  idInput.addEventListener("blur", () => {
+    const v = idInput.value.trim();
+    const bad = v && !validIsraeliId(v);
+    idInput.classList.toggle("invalid", !!bad);
+    $(".err", idInput.parentElement).textContent = bad ? "מספר תעודת הזהות אינו תקין" : "";
+  });
+}
+$("#personalForm").elements.marital_status.addEventListener("change", () => {
+  $("#spouseSection").hidden = !isMarried();
 });
-$("#personalForm").addEventListener("input", () => { if (state.step === 5) renderMissing(); });
+for (const f of ["#personalForm", "#spouseForm"])
+  $(f).addEventListener("input", () => { if (state.step === 5) renderMissing(); });
 
 $("#generate").addEventListener("click", async () => {
   const btn = $("#generate");

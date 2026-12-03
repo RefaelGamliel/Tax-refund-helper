@@ -183,7 +183,7 @@ def form135(req: CalcIn):
 @app.post("/api/simulator")
 def open_official_simulator(req: CalcIn):
     """Opens the Tax Authority simulator in a browser window on this computer, pre-filled.
-    Only amounts by code and marital status are sent to the site."""
+    Sent to the site: amounts by code, marital status, sex and birth year/month. No names or ID numbers."""
     from simulator import official
     employers, s, est, _ = _build(req)
     data = build_form135_data(req.year, PersonalDetails(), employers, s)
@@ -194,7 +194,7 @@ def open_official_simulator(req: CalcIn):
     married = True if status == "נשוי/אה" else (False if status else None)
     if not _playwright_available():
         return {"started": False, "error": "playwright_missing", "python": sys.executable}
-    started = official.start_in_background(req.year, codes, married)
+    started = official.start_in_background(req.year, codes, married, official.people_from_personal(req.personal))
     return {"started": started, "codes": sorted(codes), "url": official.simulator_url(req.year)}
 
 
