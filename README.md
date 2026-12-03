@@ -18,14 +18,32 @@
 
 ## סטטוס
 
-בשלבי תכנון. קוד קיים יועלה בהמשך. תוכנית העבודה: [docs/PLAN.md](docs/PLAN.md).
+גרסה ראשונה עובדת: העלאת טופסי 106 וקבלות, חילוץ אוטומטי, עריכה, הערכת החזר והפקת PDF.
+טופס 135 הרשמי עדיין לא מחובר — כרגע מופק **דף ריכוז נתונים** לפי קודים (ראו `form135_builder/templates/README.md`).
+תוכנית העבודה: [docs/PLAN.md](docs/PLAN.md).
 
-## הרצה (מתוכנן)
+## התקנה והרצה
 
 ```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows  (Linux/Mac: source .venv/bin/activate)
 pip install -r requirements.txt
-python -m app        # פותח את הממשק ב- http://localhost:8000
+streamlit run ui/app.py           # נפתח בדפדפן: http://localhost:8501
 ```
+
+**OCR (לטפסים סרוקים/תמונות בלבד):** יש להתקין [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) עם חבילת השפה העברית (`heb`) ו-[Poppler](https://github.com/oschwartz10612/poppler-windows/releases), ולהעתיק את `.env.example` ל-`.env` עם הנתיבים. קובצי PDF רגילים (לא סרוקים) עובדים גם בלי זה.
+
+**בדיקות:** `python -m pytest tests` — הבדיקות מייצרות מסמכים מדומים, בלי מידע אמיתי.
+
+## מבנה
+
+| תיקייה | תפקיד |
+|---|---|
+| `text_extractor/` | חילוץ טקסט ומיקומי מילים מ-PDF/תמונה, OCR, תיקון עברית הפוכה |
+| `orchestrator/` | זיהוי סוג מסמך והפעלת המפענח המתאים |
+| `form135_builder/` | מפענחי 106 ותרומות, סעיף 46, מחשבון מס, הפקת PDF, נתוני מס לפי שנה |
+| `ui/` | ממשק Streamlit |
+| `tests/` | בדיקות + מחולל מסמכים מדומים |
 
 ## אזהרה
 

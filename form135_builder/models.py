@@ -1,0 +1,61 @@
+# form135_builder/models.py
+# Unified data model: every parser returns these structures, so mapping to
+# Form 135 does not depend on which payroll company issued a document.
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Optional
+
+
+@dataclass
+class ExtractedField:
+    key: str                 # internal key, e.g. "taxable_income"
+    value: Decimal
+    source_file: str
+    source_label: str = ""   # the text found in the original document
+    confidence: float = 1.0  # 0..1
+
+
+@dataclass
+class EmployerYear:
+    """Data from one Form 106 (one employer, one tax year)."""
+    source_file: str
+    employer_name: str = ""
+    employer_tax_file: str = ""   # תיק ניכויים
+    employee_id: str = ""
+    tax_year: Optional[int] = None
+    issuer: str = "generic"       # payroll vendor module that parsed it
+    fields: dict = field(default_factory=dict)   # key -> ExtractedField
+    warnings: list = field(default_factory=list)
+
+    def amount(self, key) -> Decimal:
+        f = self.fields.get(key)
+        return f.value if f else Decimal(0)
+
+
+@dataclass
+class DonationReceipt:
+    source_file: str
+    amount: Optional[Decimal] = None
+    date: Optional[str] = None            # dd/mm/yyyy as printed
+    tax_year: Optional[int] = None
+    institution_name: str = ""
+    institution_number: str = ""
+    section_46_mentioned: bool = False
+    confidence: float = 0.0
+    warnings: list = field(default_factory=list)
+
+
+@dataclass
+class PersonalDetails:
+    first_name: str = ""
+    last_name: str = ""
+    id_number: str = ""
+    birth_date: str = ""
+    address: str = ""
+    city: str = ""
+    zip_code: str = ""
+    phone: str = ""
+    marital_status: str = ""
+    bank_name: str = ""
+    bank_branch: str = ""
+    bank_account: str = ""

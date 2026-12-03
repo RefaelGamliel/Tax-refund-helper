@@ -8,7 +8,7 @@ extracted_text.txt
 *.jpeg
 *.png
 !tests/fixtures/**/*.pdf
-!form135/template/*.pdf
+!form135_builder/templates/*.pdf
 
 # Environments
 .env

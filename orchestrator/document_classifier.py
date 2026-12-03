@@ -1,0 +1,36 @@
+# orchestrator/document_classifier.py
+# Decides what kind of document an uploaded file is, from its extracted text.
+import re
+
+FORM_106 = "form_106"
+DONATION_RECEIPT = "donation_receipt"
+PAYSLIP = "payslip"
+ID_APPENDIX = "id_appendix"
+UNKNOWN = "unknown"
+
+LABELS_HE = {
+    FORM_106: "טופס 106",
+    DONATION_RECEIPT: "קבלה על תרומה",
+    PAYSLIP: "תלוש שכר",
+    ID_APPENDIX: "ספח ת.ז.",
+    UNKNOWN: "לא מזוהה",
+}
+
+
+def _score(text, patterns):
+    return sum(1 for p in patterns if re.search(p, text))
+
+
+def classify(pages) -> str:
+    text = "\n".join(p.get("full_text") or "" for p in pages)
+    scores = {
+        FORM_106: _score(text, [r"106", r"ניכויים", r"158", r"042", r"לשנת המס|שנת המס",
+                                r"הכנסה חייבת|משכורת"]),
+        DONATION_RECEIPT: 1.5 * _score(text, [r"סעיף\s*46|לסעיף\s*46", r"תרומה|תרומת|תרומות",
+                                              r"קבלה", r"עמותה|מוסד ציבורי"]),
+        PAYSLIP: _score(text, [r"תלוש", r"שכר יסוד|משכורת בסיס", r"נטו לתשלום|שכר נטו",
+                               r"ימי עבודה|שעות"]),
+        ID_APPENDIX: _score(text, [r"ספח", r"תעודת זהות", r"מרשם האוכלוסין", r"ילדים|ילד"]),
+    }
+    best = max(scores, key=scores.get)
+    return best if scores[best] >= 2 else UNKNOWN

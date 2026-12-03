@@ -1,45 +1,49 @@
 # text_extractor/extractor_facade.py
-# This module serves as a facade to abstract away the details of text extraction from different file types
-
+# Single entry point for text extraction, regardless of file type.
 import os
-from pdf2image import convert_from_path
+
+from .hebrew import normalize_pages
 from .native_pdf_engine import extract_text_from_native_pdf
-from .ocr_engine import extract_text_from_pdf, extract_text_from_image
-# from dotenv import load_dotenv
+from .ocr_engine import extract_text_from_image, extract_text_from_pdf
+
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 
 
-# load_dotenv()  # Load environment variables from .env file
-# POPLLER_PATH = os.getenv("POPPLER_BIN_PATH")
+def _is_empty(pages):
+    return not pages or any(not (p.get("full_text") or "").strip() for p in pages)
+
 
 def extract_text_from_file(file_path):
+    """Return a list of pages: {"page_num", "full_text", "words": [{"text", "bbox"}]}.
+
+    Text-based PDFs are read directly; scanned PDFs and images go through OCR.
+    Raises FileNotFoundError, ValueError (unsupported type) or OCRUnavailableError.
+    """
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"File not found: {file_path}")
-    _, extension = os.path.splitext(file_path)
-    extension = extension.lower()
-    if extension in [".jpg", ".jpeg", ".png"]:
-        return extract_text_from_image(file_path)
+    extension = os.path.splitext(file_path)[1].lower()
+
+    if extension in IMAGE_EXTENSIONS:
+        pages = extract_text_from_image(file_path)
     elif extension == ".pdf":
-        text = extract_text_from_native_pdf(file_path)
-        scanned_text_as_image = any(page["full_text"] is None or len(page["full_text"].strip()) == 0 for page in text)
-        if scanned_text_as_image:
+        try:
+            pages = extract_text_from_native_pdf(file_path)
+        except Exception as e:
+            print(f"Native PDF extraction failed ({e}); trying OCR...")
+            pages = []
+        if _is_empty(pages):
             print("PDF appears to be scanned. Using OCR to extract text...")
-            text = extract_text_from_pdf(file_path)
-        return text
-        
+            pages = extract_text_from_pdf(file_path)
     else:
         raise ValueError(f"Unsupported file type: {extension}")
-    
 
+    return normalize_pages(pages)
 
 
 if __name__ == "__main__":
-    test_file_path = "text_extractor/106 Refael Nehalim 2019.pdf"
-    print(f"Extracting text from {test_file_path}...")
-    try:
-        result = extract_text_from_file(test_file_path)
-        print("Extracted Text:")
-        for page in result:
-            print(f"Page {page['page_num']}: {page['full_text']}")
-        print("\n------------------------------------\n")
-    except Exception as e:
-        print(f"An error occurred: {e}")
+    import sys
+    if len(sys.argv) < 2:
+        print("Usage: python -m text_extractor.extractor_facade <file>")
+        raise SystemExit(1)
+    for page in extract_text_from_file(sys.argv[1]):
+        print(f"--- Page {page['page_num']} ---\n{page['full_text']}")
