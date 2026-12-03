@@ -122,3 +122,21 @@ def test_summary_when_no_template(monkeypatch):
     data = build_form135_data(2024, PersonalDetails(), [], None, None)
     pdf, mode = render_form135(data)
     assert mode == "summary" and pdf.startswith(b"%PDF")
+
+
+def test_earlier_years_and_window():
+    import datetime
+    from form135_builder.tax_years import supported_years, within_refund_window
+    assert 2019 in supported_years() and 2017 in supported_years()
+    today = datetime.date(2026, 12, 3)
+    assert not within_refund_window(2019, today)
+    assert within_refund_window(2020, today) and within_refund_window(2025, today)
+    assert not within_refund_window(2026, today)
+
+
+def test_2019_uses_exact_template(form106):
+    emp = process_file(form106).parsed
+    emp.tax_year = 2019
+    data = build_form135_data(2019, PersonalDetails(), [emp])
+    pdf, mode = render_form135(data)
+    assert mode == "official"

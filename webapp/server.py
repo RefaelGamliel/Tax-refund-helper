@@ -16,7 +16,7 @@ from form135_builder.final_report_builder import build_form135_data, render_form
 from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
 from form135_builder.section_46_validator import summarize_donations
 from form135_builder.tax_calculator import estimate_refund
-from form135_builder.tax_years import RESIDENT_BASE_CREDIT_POINTS, TAX_YEARS, supported_years
+from form135_builder.tax_years import RESIDENT_BASE_CREDIT_POINTS, TAX_YEARS, supported_years, within_refund_window
 from orchestrator import document_classifier as dc
 from orchestrator.pipeline import process_file
 
@@ -59,7 +59,8 @@ def receipt_json(r: DonationReceipt):
 @app.get("/api/meta")
 def meta():
     return {
-        "years": [{"year": y, "verified": TAX_YEARS[y]["verified"]} for y in supported_years()],
+        "years": [{"year": y, "verified": TAX_YEARS[y]["verified"], "fileable": within_refund_window(y)}
+                  for y in supported_years()],
         "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
         "base_credit_points": RESIDENT_BASE_CREDIT_POINTS,
     }

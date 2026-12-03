@@ -194,8 +194,11 @@ function autoYear() {
 
 function renderYear() {
   const sel = $("#yearSelect");
-  sel.innerHTML = state.meta.years.map((y) => `<option value="${y.year}" ${y.year === state.year ? "selected" : ""}>${y.year}</option>`).join("");
+  sel.innerHTML = state.meta.years.map((y) => `<option value="${y.year}" ${y.year === state.year ? "selected" : ""}>${y.year}${y.fileable ? "" : " (לבדיקה בלבד)"}</option>`).join("");
   const info = state.meta.years.find((y) => y.year === state.year);
+  const win = $("#windowWarning");
+  win.hidden = !info || info.fileable;
+  win.textContent = `שימו לב: חלפו יותר מ-6 שנים מסוף שנת ${state.year}, ולכן כבר לא ניתן לבקש עליה החזר. אפשר להשתמש בה לבדיקה בלבד.`;
   const warn = $("#yearWarning");
   warn.hidden = !info || info.verified;
   warn.textContent = `נתוני המס של ${state.year} (מדרגות, נקודת זיכוי, מינימום לתרומות) עדיין לא נבדקו מול מקור רשמי, ולכן הערכת ההחזר עשויה להיות לא מדויקת.`;
