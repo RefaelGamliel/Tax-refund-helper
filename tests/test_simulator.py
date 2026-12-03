@@ -50,7 +50,7 @@ def test_second_click_replaces_session(monkeypatch):
     path = _chromium_path()
     monkeypatch.setattr(official, "_launch",
                         lambda p: p.chromium.launch(executable_path=path) if path else p.chromium.launch())
-    monkeypatch.setattr(official, "simulator_url", lambda year: "file://" + FIXTURE)
+    monkeypatch.setattr(official, "MAIN_URL", "file://" + FIXTURE)
 
     def wait_for(status, timeout=20):
         end = time.time() + timeout
@@ -68,3 +68,24 @@ def test_second_click_replaces_session(monkeypatch):
     assert wait_for("filled")
     official._state["stop"].set()
     official._state["thread"].join(timeout=10)
+
+
+def test_finds_year_link_on_main_page():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from simulator.official import _open_year_from_main
+    main = """<html><body dir=rtl>
+      <a href="DochSchirim21.aspx">דוח שנתי לשכירים 2021</a>
+      <a href="DochSchirim22.aspx">דוח שנתי לשכירים 2022</a></body></html>"""
+    with sync_api.sync_playwright() as p:
+        path = _chromium_path()
+        browser = p.chromium.launch(executable_path=path) if path else p.chromium.launch()
+        page = browser.new_page()
+        page.route("https://sim.test/**", lambda r: r.fulfill(
+            body=main if r.request.url.endswith("main.aspx") else "<input id=txt158>", content_type="text/html"))
+        page.goto("https://sim.test/main.aspx")
+        assert _open_year_from_main(page, 2022)
+        page.wait_for_load_state()
+        assert page.url.endswith("DochSchirim22.aspx")
+        page.goto("https://sim.test/main.aspx")
+        assert not _open_year_from_main(page, 2019)
+        browser.close()

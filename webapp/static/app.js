@@ -515,6 +515,7 @@ async function pollSimulator() {
   const live = {
     launching: "פותח דפדפן...",
     loading: "טוען את אתר רשות המסים...",
+    choose_year: `החלון נפתח בדף הראשי של הסימולטור. בחרו בו את דו"ח השכירים לשנת ${state.year}, והסכומים ימולאו מעצמם.`,
     waiting_for_form: `החלון נפתח. אם מופיע תפריט או דף פתיחה — בחרו בו את דו"ח השכירים לשנת ${state.year}, והסכומים ימולאו מעצמם.`,
     filled: "הסכומים מולאו בסימולטור. השלימו את מה שחסר ולחצו שם על \"חישוב\".",
   }[r.status];
@@ -524,6 +525,10 @@ async function pollSimulator() {
   if (r.detail === "browser_missing") {
     simNote("לא נמצא דפדפן Chrome במחשב. אפשר להתקין את Google Chrome, או להוריד דפדפן מתאים בלחיצה:");
     $("#simNote").appendChild(actionButton("הורדת דפדפן", installBrowser));
+  } else if (String(r.detail).startsWith("year_unavailable")) {
+    simNote(`אתר רשות המסים החזיר דף שגיאה עבור שנת ${state.year}. ייתכן שהסימולטור לא כולל את השנה הזו (בדרך כלל הוא מציע רק את השנים האחרונות). אפשר לנסות שנה אחרת.`);
+  } else if (String(r.detail).startsWith("site_error")) {
+    simNote("אתר רשות המסים החזיר דף שגיאה כבר בדף הראשי. ייתכן שהאתר בתחזוקה — אפשר לנסות שוב מאוחר יותר.");
   } else if (String(r.detail).startsWith("form_not_found")) {
     simNote(`הטופס של הסימולטור לא הופיע תוך 5 דקות, ולכן הסכומים לא מולאו. אפשר ללחוץ שוב על הכפתור.
       <div class="small">הכתובת שנפתחה: <bdi class="file">${esc(String(r.detail).replace("form_not_found: ", ""))}</bdi></div>`);

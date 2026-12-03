@@ -14,8 +14,48 @@ import threading
 BASE = "https://secapp.taxes.gov.il/shSimulatorMas"
 
 
+MAIN_URL = f"{BASE}/main.aspx"
+
+
 def simulator_url(year: int) -> str:
     return f"{BASE}/DochSchirim{year % 100:02d}.aspx"
+
+
+def _is_error_page(page) -> bool:
+    return "shaamErrors" in page.url or "Errors" in page.url
+
+
+def _on_form(page) -> bool:
+    return page.locator("#txt158").count() > 0
+
+
+def _try_click(loc) -> bool:
+    for i in range(min(loc.count(), 10)):
+        el = loc.nth(i)
+        try:
+            if not el.is_visible():
+                continue
+            href = el.get_attribute("href") or ""
+            if href.endswith("#"):          # in-page helper links (e.g. display mode)
+                continue
+            el.click(timeout=5000)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def _open_year_from_main(page, year: int) -> bool:
+    """On the simulator's home page, click the visible link to the salaried-employee report
+    for `year`. Returns True if already on the form or a link was clicked; False if the user
+    needs to choose manually."""
+    if _on_form(page):
+        return True
+    yy = f"{year % 100:02d}"
+    if _try_click(page.locator(f"a[href*='DochSchirim{yy}' i], [onclick*='DochSchirim{yy}' i]")):
+        return True
+    # Fallback: a visible link/button whose text mentions the year (e.g. "שנת המס 2022")
+    return _try_click(page.locator("a, button, [onclick]").filter(has_text=str(year)))
 
 
 class Cancelled(Exception):
@@ -88,8 +128,20 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
         try:
             page = browser.new_page(locale="he-IL")
             page.bring_to_front()
-            _set("loading", url or simulator_url(year))
-            page.goto(url or simulator_url(year))
+            if url:                                   # tests / explicit page
+                page.goto(url, wait_until="domcontentloaded")
+            else:
+                # Enter through the home page, like a person would (creates the site's session)
+                _set("loading", MAIN_URL)
+                page.goto(MAIN_URL, wait_until="domcontentloaded")
+                if _is_error_page(page):
+                    raise RuntimeError(f"site_error: {page.url}")
+                if not _open_year_from_main(page, year):
+                    _set("choose_year", page.url)
+                else:
+                    page.wait_for_load_state("domcontentloaded")
+                    if _is_error_page(page):
+                        raise RuntimeError(f"year_unavailable: {year}")
             _set("waiting_for_form", page.url)
             filled, missing = fill_page(page, codes, married, year, stop=stop)
             _set("filled", f"filled={len(filled)} missing={','.join(missing)}")
