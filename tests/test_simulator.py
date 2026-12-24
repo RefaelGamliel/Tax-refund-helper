@@ -16,6 +16,15 @@ def _chromium_path():
     return None
 
 
+def _launch_browser(p):
+    path = _chromium_path()
+    if path:
+        return p.chromium.launch(executable_path=path)
+    if os.path.exists(p.chromium.executable_path):
+        return p.chromium.launch()
+    return p.chromium.launch(channel="chrome")   # the installed Google Chrome
+
+
 def test_url():
     assert simulator_url(2022).endswith("/DochSchirim22.aspx")
     assert simulator_url(2024).endswith("/DochSchirim24.aspx")
@@ -25,8 +34,7 @@ def test_url():
 def test_fill_saved_page():
     sync_api = pytest.importorskip("playwright.sync_api")
     with sync_api.sync_playwright() as p:
-        path = _chromium_path()
-        browser = p.chromium.launch(executable_path=path) if path else p.chromium.launch()
+        browser = _launch_browser(p)
         page = browser.new_page()
         page.route("**/*", lambda r: r.abort() if not r.request.url.startswith("file:") else r.continue_())
         page.goto("file://" + FIXTURE)
@@ -47,9 +55,7 @@ def test_second_click_replaces_session(monkeypatch):
     pytest.importorskip("playwright.sync_api")
     from simulator import official
 
-    path = _chromium_path()
-    monkeypatch.setattr(official, "_launch",
-                        lambda p: p.chromium.launch(executable_path=path) if path else p.chromium.launch())
+    monkeypatch.setattr(official, "_launch", _launch_browser)
     monkeypatch.setattr(official, "MAIN_URL", "file://" + FIXTURE)
 
     def wait_for(status, timeout=20):
@@ -77,8 +83,7 @@ def test_finds_year_link_on_main_page():
       <a href="DochSchirim21.aspx">דוח שנתי לשכירים 2021</a>
       <a href="DochSchirim22.aspx">דוח שנתי לשכירים 2022</a></body></html>"""
     with sync_api.sync_playwright() as p:
-        path = _chromium_path()
-        browser = p.chromium.launch(executable_path=path) if path else p.chromium.launch()
+        browser = _launch_browser(p)
         page = browser.new_page()
         page.route("https://sim.test/**", lambda r: r.fulfill(
             body=main if r.request.url.endswith("main.aspx") else "<input id=txt158>", content_type="text/html"))
@@ -105,8 +110,7 @@ def test_people_from_personal():
 def test_fill_people_on_saved_page():
     sync_api = pytest.importorskip("playwright.sync_api")
     with sync_api.sync_playwright() as p:
-        path = _chromium_path()
-        browser = p.chromium.launch(executable_path=path) if path else p.chromium.launch()
+        browser = _launch_browser(p)
         page = browser.new_page()
         page.route("**/*", lambda r: r.abort() if not r.request.url.startswith("file:") else r.continue_())
         page.goto("file://" + FIXTURE)

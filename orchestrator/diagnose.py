@@ -14,6 +14,7 @@ import sys
 from functools import lru_cache
 
 from form135_builder.codes import CODE_TO_KEY
+from form135_builder.form_106_parser import israeli_id_valid
 from orchestrator import document_classifier as dc
 from orchestrator.pipeline import process_file
 
@@ -51,6 +52,8 @@ def mask(token):
     m = re.fullmatch(r"\(?(\d{3})(?:/(\d{3}))?\)?", t)
     if m and any(c in CODE_TO_KEY for c in m.groups() if c):
         return t
+    if re.fullmatch(r"\(\d{3}/\d{3}\)", t):   # a printed code pair, even one we don't know
+        return t
     if re.fullmatch(r"20[0-3]\d", t):
         return t
     core = t.strip(":;,.()\"'")
@@ -69,6 +72,16 @@ def mask(token):
     return "".join(out)
 
 
+def mask_numbers(text):
+    """Hide every number in one of our own messages, except Form 135 codes."""
+    def repl(m):
+        t = m.group(0)
+        if re.fullmatch(r"\d{3}", t) and t in CODE_TO_KEY:
+            return t
+        return re.sub(r"\d", "#", t)
+    return re.sub(r"\d(?:[\d,.]*\d)?", repl, text)
+
+
 def _lines(words):
     rows = []
     for w in sorted(words, key=lambda w: (w["bbox"][1] + w["bbox"][3]) / 2):
@@ -80,7 +93,7 @@ def _lines(words):
     return rows
 
 
-def report(path, password=None):
+def report(path, password=None, forced_type=None):
     out = []
     p = out.append
     p(f"file type: {os.path.splitext(path)[1].lower()}  size: {os.path.getsize(path)} bytes")
@@ -92,11 +105,11 @@ def report(path, password=None):
             p(f"native text layer: {len(native)} pages, {len(text.strip())} chars, "
               f"{sum(len(pg['words']) for pg in native)} words, garbled ratio {garbled_ratio(text):.2f}")
     except Exception as e:
-        p(f"native text layer: ERROR {type(e).__name__}: {e}")
+        p(f"native text layer: ERROR {type(e).__name__}")   # the message may contain the path
 
-    doc = process_file(path, password=password, display_name=os.path.basename(path))
+    doc = process_file(path, forced_type=forced_type, password=password, display_name=os.path.basename(path))
     p(f"classified as: {doc.doc_type}  error_code: {doc.error_code or '-'}")
-    if doc.error:
+    if doc.error and doc.error_code != "unreadable":   # that one embeds the raw exception
         p(f"error: {doc.error}")
     if doc.pages:
         text = "\n".join(pg.get("full_text") or "" for pg in doc.pages)
@@ -107,11 +120,17 @@ def report(path, password=None):
     if doc.parsed is not None and hasattr(doc.parsed, "fields"):
         e = doc.parsed
         p(f"parser: {e.issuer}  year: {e.tax_year}  tax file found: {bool(e.employer_tax_file)}  "
-          f"employee id found: {bool(e.employee_id)}  employer name found: {bool(e.employer_name)}")
+          f"employee id found: {bool(e.employee_id)}  employer name: {mask_label(e.employer_name) or '-'}")
         for k, f in e.fields.items():
             p(f"  field {k}: {mask(str(f.value))}  via {mask_label(f.source_label)}")
         for w in e.warnings:
-            p(f"  warning: {w}")
+            p(f"  warning: {mask_numbers(w)}")
+
+    for pg in doc.pages:
+        for w in pg.get("words", []):
+            if re.fullmatch(r"\d{8,9}", w["text"]):   # says only whether it could be an ID
+                p(f"ID-length number: page {pg['page_num']} y={(w['bbox'][1] + w['bbox'][3]) / 2:.1f} "
+                  f"digits={len(w['text'])} checksum ok: {israeli_id_valid(w['text'])}")
 
     for pg in doc.pages:
         p(f"\n===== page {pg['page_num']} (words with x position, right to left) =====")

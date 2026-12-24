@@ -9,7 +9,9 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+from form135_builder.final_report_builder import FONT_CANDIDATES
+
+FONT = next((f for f in FONT_CANDIDATES if os.path.exists(f)), FONT_CANDIDATES[-1])
 
 
 def _canvas(path):
@@ -38,6 +40,44 @@ def make_form_106(path, year=2024, income="185,432", tax="21,560", issuer_line="
     _row(c, 660, "ניכוי לקופת גמל לקצבה", "045/086", "4,120")
     _row(c, 640, "תרומות", "037/237", "600")
     c.drawRightString(560, 600, get_display(issuer_line))
+    c.save()
+    return path
+
+
+def make_form_106_table(path, year=2019, id_number="00000018"):
+    """Income appendix style: details in tables (header row, values below it) and
+    codes in parentheses. The ID has 8 digits (no leading zero)."""
+    c = _canvas(path)
+
+    def right(x, y, text):
+        c.drawRightString(x, y, get_display(text))
+
+    right(409, 750, f"אישור על הכנסות לשנת המס {year}")
+    right(439, 726, "שם פרטי")
+    right(317, 726, "שם משפחה")
+    right(215, 726, "מספר דרכון / זהות")
+    right(104, 726, "חבר קיבוץ")
+    right(427, 707, "פלוני")
+    right(292, 707, "אלמוני")
+    c.drawRightString(199, 707, id_number)
+    right(87, 707, "לא")
+    right(554, 675, "פרטי המעביד")
+    right(306, 675, "תקופת עבודה בשנת המס")
+    right(549, 656, "שם המעביד")
+    right(413, 656, "מס' תיק ניכויים")
+    right(304, 656, 'סה"כ')
+    right(509, 637, "חברת הדוגמה")
+    c.drawRightString(411, 637, "912345678")
+    c.drawRightString(296, 633, "6")
+    for y, label, code, amount in (
+            (570, "משכורת", "(158/172)", "43,210"), (553, "ניכויי מס", "(042)", "321"),
+            (535, "הכנסה מבוטחת", "(244/245)", "40,100"),
+            (500, "הפקדות העובד לקצבה", "(086/045)", "2,406"),
+            (483, "הפרשות המעביד לקופות גמל לקצבה", "(248/249)", "2,606")):
+        right(558, y, label)
+        c.drawRightString(330, y, code)
+        c.drawRightString(155, y, amount)
+        right(66, y, 'ש"ח')
     c.save()
     return path
 

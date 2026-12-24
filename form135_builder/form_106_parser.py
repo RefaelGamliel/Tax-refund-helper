@@ -24,6 +24,10 @@ GLUED_RE = re.compile(r"^\(?(\d{3}/\d{3})\)?(\d[\d,]*(?:\.\d{1,2})?-?)$")
 LINE_CODE_RE = re.compile(r"(?<![\d,.])(\d{3})(?:\s*/\s*(\d{3}))?(?![\d,.])")
 LINE_AMOUNT_RE = re.compile(r"(?<![\d,.])-?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?-?(?![\d,])|(?<![\d,.])-?\d+\.\d{1,2}-?(?![\d,])|(?<![\d,./])\d{4,8}(?![\d,./])")
 YEAR_RE = re.compile(r"^(20[1-3]\d)$")
+# Table headers with the value printed below them
+HEADER_GAP = 30   # points between a header row and its value row
+EMPLOYER_WORDS = ("המעביד", "המעסיק", "מעביד", "מעסיק")
+HEADER_WORDS = ("מס'", "מס", "מספר", "תיק", "כתובת")
 
 
 def israeli_id_valid(num: str) -> bool:
@@ -226,9 +230,11 @@ class GenericForm106Parser(BaseParser):
             m = re.search(r"תיק\s*(?:ה)?ניכויים\D{0,20}(9\d{8})", text)
             if m and not tax_file:
                 tax_file = m.group(1)
-            m = re.search(r"(?:מספר זהות|מס'? זהות|ת\.?ז\.?|זהות)\D{0,20}(\d{9})", text)
+            m = re.search(r"(?:מספר זהות|מס'? זהות|ת\.?ז\.?|זהות)\D{0,20}(\d{8,9})(?!\d)", text)
             if m and not employee_id and israeli_id_valid(m.group(1)):
-                employee_id = m.group(1)
+                employee_id = m.group(1).zfill(9)
+            if not employee_id:
+                employee_id = self._id_below_header(page.get("words", []))
         if not tax_file:
             for page in pages:
                 for w in page.get("words", []):
@@ -237,13 +243,57 @@ class GenericForm106Parser(BaseParser):
                         break
         return tax_file, employee_id
 
+    def _id_below_header(self, words):
+        """Table layout: the ID is printed under its "זהות" header, not beside it.
+        The leading zero may be missing, so 8 digits are accepted too."""
+        for header in words:
+            if header["text"].strip(":") not in ("זהות", "ת.ז", "ת.ז.", 'ת"ז'):
+                continue
+            below = [w for w in words
+                     if re.fullmatch(r"\d{8,9}", w["text"]) and israeli_id_valid(w["text"])
+                     and 0 < _center_y(w) - _center_y(header) <= HEADER_GAP
+                     and _h_distance(header, w) <= 60]
+            if below:
+                best = min(below, key=lambda w: (_center_y(w), _h_distance(header, w)))
+                return best["text"].zfill(9)
+        return ""
+
+    def _name_below_header(self, words):
+        """Table layout: "שם המעביד | מס' תיק ניכויים" with the values one row below."""
+        for title in words:
+            if title["text"] not in EMPLOYER_WORDS:
+                continue
+            row = sorted((w for w in words if _same_line(title, w)), key=lambda w: -w["bbox"][2])
+            i = next(k for k, w in enumerate(row) if w is title)
+            if i == 0 or row[i - 1]["text"] != "שם" or i + 1 == len(row):
+                continue
+            next_header = row[i + 1]
+            if next_header["text"].strip(":") not in HEADER_WORDS:
+                continue
+            below = [w for w in words if not _same_line(title, w)
+                     and 0 < _center_y(w) - _center_y(title) <= HEADER_GAP
+                     and w["bbox"][2] > next_header["bbox"][2] and not re.search(r"\d{6,}", w["text"])]
+            if below:
+                first = min(below, key=_center_y)
+                line = sorted((w for w in below if _same_line(first, w)), key=lambda w: -w["bbox"][2])
+                return " ".join(w["text"] for w in line)
+        return ""
+
     def extract_employer_name(self, pages):
         for page in pages:
-            for line in (page.get("full_text") or "").splitlines():
-                m = re.search(r"(?:שם המעביד|שם המעסיק|שם מעביד|המעביד|המעסיק)\s*:?\s*(.+)", line)
-                if m:
+            name = self._name_below_header(page.get("words", []))
+            if name:
+                return name
+        # "המעביד" alone also appears in titles and contribution rows
+        # ("פרטי המעביד", "הפרשות המעביד"), so without "שם" a colon is required
+        for pattern in (r"שם ה?(?:מעביד|מעסיק)\s*:?\s*(.+)", r"(?:המעביד|המעסיק)\s*:\s*(.+)"):
+            for page in pages:
+                for line in (page.get("full_text") or "").splitlines():
+                    m = re.search(pattern, line)
+                    if not m:
+                        continue
                     name = re.sub(r"\d{6,}", "", m.group(1)).strip(" :-")
-                    if name:
+                    if name and name.split()[0].strip(":") not in HEADER_WORDS:
                         return name
         return ""
 

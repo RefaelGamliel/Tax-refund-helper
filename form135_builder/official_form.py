@@ -191,9 +191,9 @@ def render_official(data, template_year=None) -> bytes:
     reader = PdfReader(template)
     writer = PdfWriter()
     for pi in pages:
-        page = reader.pages[pi]
+        # pypdf 7 only allows merging into a page that already belongs to a writer
+        page = writer.add_page(reader.pages[pi])
         page.merge_page(PdfReader(io.BytesIO(buffers[pi].getvalue())).pages[0])
-        writer.add_page(page)
     out = io.BytesIO()
     writer.write(out)
     render_official.last_missing_codes = missing

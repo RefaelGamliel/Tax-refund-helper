@@ -11,7 +11,7 @@ from form135_builder.form_106_parser import GenericForm106Parser, normalize_word
 from orchestrator import document_classifier as dc
 from orchestrator.diagnose import mask, report
 from orchestrator.pipeline import process_file, process_pages
-from tests.synthetic_docs import make_form_106
+from tests.synthetic_docs import make_form_106, make_form_106_table
 
 
 def _encrypt(src, dst, password):
@@ -79,6 +79,17 @@ def test_line_fallback_when_positions_are_missing():
     assert doc.parsed.amount("tax_withheld") == Decimal(7654)
 
 
+def test_table_layout_with_values_below_headers(tmp_path):
+    doc = process_file(make_form_106_table(str(tmp_path / "t.pdf")))
+    emp = doc.parsed
+    assert doc.doc_type == dc.FORM_106 and emp.tax_year == 2019
+    assert emp.employer_name == "חברת הדוגמה"
+    assert emp.employee_id == "000000018" and emp.employer_tax_file == "912345678"
+    assert emp.amount("taxable_income") == Decimal(43210) and emp.amount("tax_withheld") == Decimal(321)
+    assert emp.amount("pension_employee") == Decimal(2406) and emp.amount("employer_pension") == Decimal(2606)
+    assert emp.warnings == []
+
+
 def test_trailing_minus():
     assert parse_amount("1,234-") == Decimal(-1234)
 
@@ -97,6 +108,31 @@ def test_diagnose_hides_personal_data(tmp_path):
     for secret in ("185,432", "21,560", "912345678", "000000018", "הדוגמה"):
         assert secret not in text
     assert mask("12,345.00") == "##,###.##"
+
+
+def test_diagnose_hides_amounts_in_warnings(tmp_path):
+    # the same code twice with different amounts: the parser warning quotes both
+    path = str(tmp_path / "dup.pdf")
+    c = canvas.Canvas(path)
+    for y, amount in ((700, "185,432"), (680, "97,310.55")):
+        c.drawString(330, y, "158/172")
+        c.drawString(150, y, amount)
+    c.save()
+    doc = process_file(path, forced_type=dc.FORM_106)
+    assert any("185432" in w for w in doc.parsed.warnings)
+    text = report(path, forced_type=dc.FORM_106)
+    assert "warning: קוד 158/172" in text
+    for secret in ("185432", "185,432", "97310", "97,310"):
+        assert secret not in text
+
+
+def test_diagnose_hides_path_when_unreadable(tmp_path):
+    folder = tmp_path / "Israel Israeli"
+    folder.mkdir()
+    path = folder / "106.xyz"
+    path.write_text("x")
+    text = report(str(path))
+    assert "error_code: unreadable" in text and "Israeli" not in text
 
 
 def test_api_password_and_forced_type(protected):
