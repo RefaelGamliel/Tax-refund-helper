@@ -27,6 +27,15 @@ def _configure_tesseract():
     tesseract_path = os.getenv("TESSERACT_PATH")
     if tesseract_path:
         pytesseract.pytesseract.tesseract_cmd = tesseract_path
+    elif os.name == "nt":
+        default = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        if os.path.exists(default):
+            pytesseract.pytesseract.tesseract_cmd = default
+    try:
+        pytesseract.get_tesseract_version()
+    except Exception as e:
+        raise OCRUnavailableError(
+            "Tesseract not found. Install it or set TESSERACT_PATH") from e
     return pytesseract
 
 
@@ -62,16 +71,35 @@ def process_image_to_data(image, page_num=1):
     return {"page_num": page_num, "full_text": " ".join(full_text), "words": words_list}
 
 
-def extract_text_from_pdf(pdf_path):
+def _render_with_pdfium(pdf_path, password=None, scale=300 / 72):
+    """Rasterize with pypdfium2 (installed with pdfplumber; no Poppler needed)."""
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(pdf_path, password=password or None)
+    try:
+        return [pdf[i].render(scale=scale).to_pil() for i in range(len(pdf))]
+    finally:
+        pdf.close()
+
+
+def rasterize_pdf(pdf_path, password=None):
+    try:
+        return _render_with_pdfium(pdf_path, password)
+    except ImportError:
+        pass
     try:
         from pdf2image import convert_from_path
-        pages = convert_from_path(pdf_path, poppler_path=_poppler_path())
+        return convert_from_path(pdf_path, poppler_path=_poppler_path(), userpw=password)
     except ImportError as e:
         raise OCRUnavailableError("pdf2image is not installed") from e
     except Exception as e:  # pdf2image raises its own error types
         raise OCRUnavailableError(
             f"Could not rasterize PDF (is Poppler installed / POPPLER_BIN_PATH set?): {e}") from e
-    return [process_image_to_data(img, page_num=i + 1) for i, img in enumerate(pages)]
+
+
+def extract_text_from_pdf(pdf_path, password=None):
+    _configure_tesseract()  # fail fast, before rendering
+    images = rasterize_pdf(pdf_path, password)
+    return [process_image_to_data(img, page_num=i + 1) for i, img in enumerate(images)]
 
 
 def extract_text_from_image(image_path):

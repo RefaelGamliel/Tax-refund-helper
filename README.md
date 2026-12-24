@@ -33,7 +33,17 @@ pip install -r requirements.txt
 python -m webapp                  # נפתח בדפדפן: http://127.0.0.1:8000
 ```
 
-**OCR (לטפסים סרוקים/תמונות בלבד):** יש להתקין [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) עם חבילת השפה העברית (`heb`) ו-[Poppler](https://github.com/oschwartz10612/poppler-windows/releases), ולהעתיק את `.env.example` ל-`.env` עם הנתיבים. קובצי PDF רגילים (לא סרוקים) עובדים גם בלי זה.
+**OCR (לטפסים סרוקים/תמונות בלבד):** יש להתקין [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) ולסמן בהתקנה את השפה העברית (Hebrew). אם הוא הותקן בנתיב הרגיל (`C:\Program Files\Tesseract-OCR`) הוא יימצא לבד; אחרת מעתיקים את `.env.example` ל-`.env` וממלאים את `TESSERACT_PATH`. Poppler כבר לא נחוץ. קובצי PDF רגילים (לא סרוקים) עובדים גם בלי זה.
+
+**קבצים מוגנים בסיסמה:** חלק ממערכות השכר מוציאות 106 עם סיסמה (בדרך כלל מספר תעודת הזהות). המערכת תבקש את הסיסמה ליד הקובץ.
+
+### כשמסמך לא נקרא: דוח אבחון
+
+```
+python -m orchestrator.diagnose "C:\path\to\106.pdf"
+```
+
+(ואם יש סיסמה: `--password 123456789`). נוצר קובץ `diagnose_<name>.txt` עם מבנה המסמך: שורות, מיקומים, קודים, שנים ומילים קבועות של הטופס. **שמות, מספרים אישיים וסכומים מוסתרים** (`#` במקום ספרות, `▒` במקום מילים). כדאי לעבור על הקובץ לפני ששולחים אותו.
 
 **בדיקות:** `python -m pytest tests` — הבדיקות מייצרות מסמכים מדומים, בלי מידע אמיתי.
 

@@ -106,39 +106,80 @@ dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("ov
 $("#fileInput").addEventListener("change", (e) => { upload([...e.target.files]); e.target.value = ""; });
 
 async function upload(files) {
-  await Promise.all(files.map(async (f) => {
-    const doc = { id: nextId++, name: f.name, status: "loading" };
+  await Promise.all(files.map((f) => {
+    const doc = { id: nextId++, name: f.name, file: f, status: "loading" };
     state.docs.push(doc);
-    renderDocs();
-    const body = new FormData();
-    body.append("files", f);
-    try {
-      const res = await fetch("/api/documents", { method: "POST", body });
-      if (!res.ok) throw new Error(await res.text());
-      const [item] = await res.json();
-      Object.assign(doc, { status: "done", doc_type_he: item.doc_type_he, error: item.error, warnings: [] });
-      if (item.employer) {
-        const e = item.employer;
-        const fields = {};
-        const found = {};
-        for (const [k, v] of Object.entries(e.fields)) { fields[k] = v.value; found[k] = v.value; }
-        state.employers.push({ id: nextId++, docId: doc.id, ...e, fields, found });
-        doc.warnings = e.warnings;
-        doc.summary = `${e.employer_name || "מעסיק"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
-        prefillId(e.employee_id);
-      } else if (item.receipt) {
-        const r = item.receipt;
-        state.receipts.push({ id: nextId++, docId: doc.id, ...r, include: true });
-        doc.warnings = r.warnings;
-        doc.summary = r.amount ? `סכום ${fmt(r.amount)}${r.date ? " · " + r.date : ""}` : "";
-      }
-    } catch (err) {
-      Object.assign(doc, { status: "done", doc_type_he: "שגיאה", error: "לא ניתן היה לקרוא את הקובץ" });
-      console.error(err);
-    }
-    autoYear();
-    renderDocs();
+    return sendDoc(doc);
   }));
+}
+
+// (re)send one document; opts: {password, doc_type}
+async function sendDoc(doc, opts = {}) {
+  state.employers = state.employers.filter((e) => e.docId !== doc.id);
+  state.receipts = state.receipts.filter((r) => r.docId !== doc.id);
+  Object.assign(doc, { status: "loading", error: "", error_code: "", warnings: [], summary: "" });
+  renderDocs();
+  const body = new FormData();
+  body.append("files", doc.file);
+  if (opts.password) body.append("password", opts.password);
+  if (opts.doc_type) body.append("doc_type", opts.doc_type);
+  try {
+    const res = await fetch("/api/documents", { method: "POST", body });
+    if (!res.ok) throw new Error(`שגיאת שרת (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    const [item] = await res.json();
+    const badges = { password_required: "מוגן בסיסמה", wrong_password: "מוגן בסיסמה",
+                     ocr_unavailable: "קובץ סרוק", unreadable: "לא נקרא" };
+    Object.assign(doc, { status: "done", doc_type_he: badges[item.error_code] || item.doc_type_he,
+                         error: item.error, error_code: item.error_code, warnings: [] });
+    if (opts.password && !item.error_code?.includes("password")) doc.password = opts.password;
+    if (item.employer) {
+      const e = item.employer;
+      const fields = {};
+      const found = {};
+      for (const [k, v] of Object.entries(e.fields)) { fields[k] = v.value; found[k] = v.value; }
+      state.employers.push({ id: nextId++, docId: doc.id, ...e, fields, found });
+      doc.warnings = e.warnings;
+      doc.summary = `${e.employer_name || "מעסיק"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
+      if (!Object.keys(e.fields).length) {
+        doc.warnings = ["לא נמצא אף סכום בטופס. אפשר להזין את הסכומים ידנית בשלב הבא, ולשלוח לנו דוח אבחון (ראו README)."];
+      }
+      prefillId(e.employee_id);
+    } else if (item.receipt) {
+      const r = item.receipt;
+      state.receipts.push({ id: nextId++, docId: doc.id, ...r, include: true });
+      doc.warnings = r.warnings;
+      doc.summary = r.amount ? `סכום ${fmt(r.amount)}${r.date ? " · " + r.date : ""}` : "";
+    }
+  } catch (err) {
+    const msg = err instanceof TypeError ? "אין חיבור לשרת. ודאו שהחלון של python -m webapp עדיין פתוח." : String(err.message || err);
+    Object.assign(doc, { status: "done", doc_type_he: "שגיאה", error: msg, error_code: "network" });
+    console.error(err);
+  }
+  autoYear();
+  renderDocs();
+}
+
+function docActions(d) {
+  const box = document.createElement("div");
+  box.className = "doc-actions";
+  if (d.error_code === "password_required" || d.error_code === "wrong_password") {
+    box.innerHTML = `<input type="password" placeholder="סיסמת הקובץ" autocomplete="off" dir="ltr">
+                     <button class="btn">פתיחה</button>`;
+    const [inp, btn] = box.children;
+    const go = () => inp.value && sendDoc(d, { password: inp.value });
+    btn.onclick = go;
+    inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+  } else if (d.error_code === "unknown_type" || d.error_code === "unreadable") {
+    box.innerHTML = `<span class="small muted">זה בעצם:</span>
+                     <button class="btn" data-t="form_106">טופס 106</button>
+                     <button class="btn" data-t="donation_receipt">קבלה על תרומה</button>`;
+    box.querySelectorAll("button").forEach((b) => {
+      b.onclick = () => sendDoc(d, { doc_type: b.dataset.t, password: d.password });
+    });
+  } else {
+    return null;
+  }
+  return box;
 }
 
 function prefillId(id) {
@@ -172,6 +213,8 @@ function renderDocs() {
         ${d.error ? `<div class="small" style="color:var(--err)">${esc(d.error)}</div>` : ""}
         ${d.warnings?.length ? `<ul class="warnings">${d.warnings.map((w) => `<li>⚠️ ${esc(w)}</li>`).join("")}</ul>` : ""}
       </div>`;
+    const actions = d.status === "done" ? docActions(d) : null;
+    if (actions) li.querySelector(".info").appendChild(actions);
     const del = document.createElement("button");
     del.className = "icon-btn";
     del.title = "הסרה";

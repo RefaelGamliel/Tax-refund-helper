@@ -162,3 +162,7 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 
 }
 
 .steps-list { margin: 0 0 14px; padding-inline-start: 20px; }
+
+.doc-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.doc-actions input { width: 180px; padding: 6px 10px; }
+.doc-actions .btn { padding: 4px 12px; font-size: .9rem; }

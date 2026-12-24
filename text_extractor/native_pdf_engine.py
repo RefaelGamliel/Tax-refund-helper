@@ -1,20 +1,63 @@
 # text_extractor/native_pdf_engine.py
 # Extracts text (with word positions) from text-based PDFs using pdfplumber.
+import re
+
 import pdfplumber
+from pdfminer.pdfdocument import PDFPasswordIncorrect
+
+from .errors import PDFPasswordRequired
+
+_CID = re.compile(r"\(cid:\d+\)")
+_PRIVATE_USE = re.compile(r"[\ue000-\uf8ff\ufffd]")
 
 
-def extract_text_from_native_pdf(pdf_path):
+def _is_password_error(e):
+    while e is not None:
+        if isinstance(e, PDFPasswordIncorrect):
+            return True
+        if any(isinstance(a, PDFPasswordIncorrect) for a in getattr(e, "args", ())):
+            return True   # pdfplumber wraps it: PdfminerException(PDFPasswordIncorrect())
+        e = e.__cause__ or e.__context__
+    return False
+
+
+def open_pdf(pdf_path, password=None):
+    try:
+        return pdfplumber.open(pdf_path, password=password or "")
+    except Exception as e:
+        if _is_password_error(e):
+            raise PDFPasswordRequired(wrong_password=bool(password)) from e
+        raise
+
+
+def garbled_ratio(text):
+    """Share of the text that is unusable (missing ToUnicode maps, private-use glyphs)."""
+    if not text:
+        return 0.0
+    bad = sum(len(m) for m in _CID.findall(text)) + len(_PRIVATE_USE.findall(text))
+    meaningful = len(re.sub(r"\s", "", text))
+    return bad / meaningful if meaningful else 0.0
+
+
+def extract_text_from_native_pdf(pdf_path, password=None):
     """Return a list of pages: {"page_num", "full_text", "words": [{"text", "bbox"}]}.
 
     Errors propagate to the caller (the facade decides whether to fall back to OCR).
     """
     pages = []
-    with pdfplumber.open(pdf_path) as pdf:
-        for i, page in enumerate(pdf.pages):
-            page_text = page.extract_text() or ""
-            words_data = [
-                {"text": w["text"], "bbox": [w["x0"], w["top"], w["x1"], w["bottom"]]}
-                for w in page.extract_words()
-            ]
-            pages.append({"page_num": i + 1, "full_text": page_text, "words": words_data})
+    try:
+        with open_pdf(pdf_path, password) as pdf:
+            for i, page in enumerate(pdf.pages):
+                page_text = page.extract_text() or ""
+                words_data = [
+                    {"text": w["text"], "bbox": [w["x0"], w["top"], w["x1"], w["bottom"]]}
+                    for w in page.extract_words()
+                ]
+                pages.append({"page_num": i + 1, "full_text": page_text, "words": words_data})
+    except PDFPasswordRequired:
+        raise
+    except Exception as e:
+        if _is_password_error(e):
+            raise PDFPasswordRequired(wrong_password=bool(password)) from e
+        raise
     return pages

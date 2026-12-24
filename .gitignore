@@ -23,3 +23,6 @@ __pycache__/
 # IDEs
 .vscode/
 .idea/
+
+# diagnostic reports (anonymized, but local only)
+diagnose_*.txt

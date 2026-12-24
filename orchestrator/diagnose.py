@@ -1,0 +1,142 @@
+# orchestrator/diagnose.py
+# Builds an ANONYMIZED report on why a document is or isn't read correctly.
+#
+#   python -m orchestrator.diagnose <file> [--password PW]
+#
+# The report keeps the layout (lines, word positions), Form 135 codes, years and
+# known form vocabulary. Every other number becomes '#' (shape kept: ###,###.##)
+# and every other word becomes '▒' blocks, so names, ID numbers, addresses and
+# amounts do not appear. Review the file before sharing it anyway.
+import argparse
+import os
+import re
+import sys
+from functools import lru_cache
+
+from form135_builder.codes import CODE_TO_KEY
+from orchestrator import document_classifier as dc
+from orchestrator.pipeline import process_file
+
+TEMPLATES = os.path.join(os.path.dirname(__file__), "..", "form135_builder", "templates")
+
+EXTRA_VOCAB = """
+טופס 106 לשנת המס שנת מעביד המעביד מעסיק המעסיק שם כתובת תיק ניכויים מספר זהות ת.ז עובד העובד
+הכנסה חייבת ממשכורת משכורת מס הכנסה שנוכה ניכוי קופת גמל לקצבה קרן השתלמות פנסיה ביטוח חיים
+תרומות תרומה סעיף 46 47 45א הפרשות המעביד הכנסה מבוטחת קצבה פיצויים נקודות זיכוי זיכוי סה"כ סך הכל
+תשלומים חודשים חודשי עבודה ברוטו נטו שכר דמי הבראה מילואים לידה אבטלה פטור פטורה תושב אזור
+שווי רכב טלפון ארוחות זקיפה זקיפת ביטוח לאומי בריאות מס מעסיק בן זוג בת זוג רשום הרשום
+עמוד מתוך תאריך הפקה הופק ע"י חילן מלם תים מיכפל סינאל שקלים ש"ח ₪ קוד שדה בטופס 135 1301
+""".split()
+
+
+@lru_cache(maxsize=1)
+def vocabulary():
+    words = set(EXTRA_VOCAB)
+    try:
+        import pdfplumber
+        for name in os.listdir(TEMPLATES):
+            if name.endswith(".pdf"):
+                with pdfplumber.open(os.path.join(TEMPLATES, name)) as pdf:
+                    for page in pdf.pages:
+                        words.update(w["text"] for w in page.extract_words())
+    except Exception:
+        pass
+    from text_extractor.hebrew import fix_word
+    words |= {fix_word(w) for w in words}
+    return {w.strip(":;,.()") for w in words if w}
+
+
+def mask(token):
+    t = token.strip()
+    m = re.fullmatch(r"\(?(\d{3})(?:/(\d{3}))?\)?", t)
+    if m and any(c in CODE_TO_KEY for c in m.groups() if c):
+        return t
+    if re.fullmatch(r"20[0-3]\d", t):
+        return t
+    core = t.strip(":;,.()\"'")
+    if core in {"106", "135", "1301", "46", "47", "45א"}:
+        return t
+    if core in vocabulary() and not re.search(r"\d", core):
+        return t
+    out = []
+    for ch in t:
+        if ch.isdigit():
+            out.append("#")
+        elif ch.isalpha():
+            out.append("▒")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _lines(words):
+    rows = []
+    for w in sorted(words, key=lambda w: (w["bbox"][1] + w["bbox"][3]) / 2):
+        cy = (w["bbox"][1] + w["bbox"][3]) / 2
+        if rows and abs(rows[-1][0] - cy) <= 3:
+            rows[-1][1].append(w)
+        else:
+            rows.append([cy, [w]])
+    return rows
+
+
+def report(path, password=None):
+    out = []
+    p = out.append
+    p(f"file type: {os.path.splitext(path)[1].lower()}  size: {os.path.getsize(path)} bytes")
+    try:
+        from text_extractor.native_pdf_engine import extract_text_from_native_pdf, garbled_ratio
+        if path.lower().endswith(".pdf"):
+            native = extract_text_from_native_pdf(path, password)
+            text = "\n".join(pg["full_text"] for pg in native)
+            p(f"native text layer: {len(native)} pages, {len(text.strip())} chars, "
+              f"{sum(len(pg['words']) for pg in native)} words, garbled ratio {garbled_ratio(text):.2f}")
+    except Exception as e:
+        p(f"native text layer: ERROR {type(e).__name__}: {e}")
+
+    doc = process_file(path, password=password, display_name=os.path.basename(path))
+    p(f"classified as: {doc.doc_type}  error_code: {doc.error_code or '-'}")
+    if doc.error:
+        p(f"error: {doc.error}")
+    if doc.pages:
+        text = "\n".join(pg.get("full_text") or "" for pg in doc.pages)
+        scores = {k: v for k, v in dc.scores(text).items()}
+        p(f"classifier scores: {scores}")
+        p(f"OCR used: {any(pg.get('ocr') for pg in doc.pages)}  "
+          f"hebrew reversed fixed: {[pg.get('hebrew_reversed_fixed', False) for pg in doc.pages]}")
+    if doc.parsed is not None and hasattr(doc.parsed, "fields"):
+        e = doc.parsed
+        p(f"parser: {e.issuer}  year: {e.tax_year}  tax file found: {bool(e.employer_tax_file)}  "
+          f"employee id found: {bool(e.employee_id)}  employer name found: {bool(e.employer_name)}")
+        for k, f in e.fields.items():
+            p(f"  field {k}: {mask(str(f.value))}  via {mask_label(f.source_label)}")
+        for w in e.warnings:
+            p(f"  warning: {w}")
+
+    for pg in doc.pages:
+        p(f"\n===== page {pg['page_num']} (words with x position, right to left) =====")
+        for cy, ws in _lines(pg.get("words", [])):
+            ws.sort(key=lambda w: -w["bbox"][2])
+            p(f"y={cy:6.1f} | " + "  ".join(f"{w['bbox'][2]:.0f}:{mask(w['text'])}" for w in ws))
+    return "\n".join(out)
+
+
+def mask_label(label):
+    return " ".join(mask(t) for t in label.split())
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Anonymized diagnostics for a document")
+    ap.add_argument("file")
+    ap.add_argument("--password", default=None)
+    ap.add_argument("--out", default=None, help="output file (default: diagnose_<name>.txt)")
+    args = ap.parse_args(argv)
+    text = report(args.file, args.password)
+    out = args.out or f"diagnose_{os.path.splitext(os.path.basename(args.file))[0]}.txt"
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"Saved anonymized report to {out} — review it before sharing.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

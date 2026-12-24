@@ -18,6 +18,11 @@ from .codes import CODE_TO_KEY, FIELDS_106
 from .models import EmployerYear, ExtractedField
 
 CODE_TOKEN_RE = re.compile(r"^\(?(\d{3})(?:/(\d{3}))?\)?$")
+# A code glued to its amount by the PDF generator: "158/172185,432"
+GLUED_RE = re.compile(r"^\(?(\d{3}/\d{3})\)?(\d[\d,]*(?:\.\d{1,2})?-?)$")
+# Codes in a plain text line, for the line-based fallback
+LINE_CODE_RE = re.compile(r"(?<![\d,.])(\d{3})(?:\s*/\s*(\d{3}))?(?![\d,.])")
+LINE_AMOUNT_RE = re.compile(r"(?<![\d,.])-?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?-?(?![\d,])|(?<![\d,.])-?\d+\.\d{1,2}-?(?![\d,])|(?<![\d,./])\d{4,8}(?![\d,./])")
 YEAR_RE = re.compile(r"^(20[1-3]\d)$")
 
 
@@ -42,6 +47,45 @@ def _height(w):
 
 def _same_line(a, b):
     return abs(_center_y(a) - _center_y(b)) <= max(_height(a), _height(b)) * 0.6
+
+
+def normalize_words(words):
+    """Rejoin codes the PDF split into pieces ("158" "/" "172", "158/" "172") and
+    split codes glued to their amount."""
+    words = sorted(words, key=lambda w: (round(_center_y(w)), w["bbox"][0]))
+    out = []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        t = w["text"]
+        m = GLUED_RE.match(t)
+        if m:
+            x0, top, x1, bottom = w["bbox"]
+            cut = x0 + (x1 - x0) * len(m.group(1)) / len(t)
+            out.append({"text": m.group(1), "bbox": [x0, top, cut, bottom]})
+            out.append({"text": m.group(2), "bbox": [cut + 2, top, x1 + 2, bottom]})
+            i += 1
+            continue
+        joined = None
+        if i + 1 < len(words) and _same_line(w, words[i + 1]):
+            n1 = words[i + 1]
+            if i + 2 < len(words) and n1["text"] == "/" and _same_line(w, words[i + 2]):
+                cand = t + "/" + words[i + 2]["text"]
+                if CODE_TOKEN_RE.match(cand) and "/" in cand:
+                    joined = (cand, [w, n1, words[i + 2]])
+            if not joined:
+                cand = t + n1["text"]
+                if (t.endswith("/") or n1["text"].startswith("/")) and CODE_TOKEN_RE.match(cand):
+                    joined = (cand, [w, n1])
+        if joined:
+            text, parts = joined
+            out.append({"text": text, "bbox": [min(p["bbox"][0] for p in parts), min(p["bbox"][1] for p in parts),
+                                               max(p["bbox"][2] for p in parts), max(p["bbox"][3] for p in parts)]})
+            i += len(parts)
+            continue
+        out.append(w)
+        i += 1
+    return out
 
 
 def _h_distance(a, b):
@@ -88,7 +132,7 @@ class GenericForm106Parser(BaseParser):
         fields = {}
         exclude = {str(result.tax_year)} if result.tax_year else set()
         for page in pages:
-            words = page.get("words", [])
+            words = normalize_words(page.get("words", []))
             for w in words:
                 m = CODE_TOKEN_RE.match(w["text"])
                 if not m:
@@ -109,7 +153,41 @@ class GenericForm106Parser(BaseParser):
                     key=key, value=value, source_file=source_file,
                     source_label=f"קוד {code_label} → {label}",
                     confidence=0.7))
+        self._line_fallback(pages, source_file, fields, exclude)
         return fields
+
+    def _line_fallback(self, pages, source_file, fields, exclude):
+        """For codes not found via word positions, scan the plain text lines."""
+        for page in pages:
+            for line in (page.get("full_text") or "").splitlines():
+                if not re.search(r"[\u0590-\u05ff]", line):
+                    continue   # a code row always carries a Hebrew label
+                for m in LINE_CODE_RE.finditer(line):
+                    codes = [c for c in m.groups() if c]
+                    key = next((CODE_TO_KEY[c] for c in codes if c in CODE_TO_KEY), None)
+                    if not key or key in fields:
+                        continue
+                    # a lone 3-digit number is only a code if the line has no "/" pair
+                    # elsewhere and a real amount next to it
+                    best = None
+                    for a in LINE_AMOUNT_RE.finditer(line):
+                        if a.start() < m.end() and a.end() > m.start():
+                            continue
+                        tok = a.group(0)
+                        if tok in exclude or is_id_like(tok):
+                            continue
+                        value = parse_amount(tok)
+                        if value is None:
+                            continue
+                        d = a.start() - m.end() if a.start() >= m.end() else m.start() - a.end()
+                        if best is None or d < best[0]:
+                            best = (d, value, tok)
+                    if best:
+                        code_label = "/".join(FIELDS_106[key]["codes"])
+                        fields[key] = ExtractedField(
+                            key=key, value=best[1], source_file=source_file,
+                            source_label=f"קוד {code_label} → {best[2]} (לפי שורת טקסט)",
+                            confidence=0.5)
 
     def _nearest_amount(self, code_word, words, exclude):
         best = None

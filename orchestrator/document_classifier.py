@@ -21,9 +21,8 @@ def _score(text, patterns):
     return sum(1 for p in patterns if re.search(p, text))
 
 
-def classify(pages) -> str:
-    text = "\n".join(p.get("full_text") or "" for p in pages)
-    scores = {
+def scores(text) -> dict:
+    return {
         FORM_106: _score(text, [r"106", r"ניכויים", r"158", r"042", r"לשנת המס|שנת המס",
                                 r"הכנסה חייבת|משכורת"]),
         DONATION_RECEIPT: 1.5 * _score(text, [r"סעיף\s*46|לסעיף\s*46", r"תרומה|תרומת|תרומות",
@@ -32,5 +31,10 @@ def classify(pages) -> str:
                                r"ימי עבודה|שעות"]),
         ID_APPENDIX: _score(text, [r"ספח", r"תעודת זהות", r"מרשם האוכלוסין", r"ילדים|ילד"]),
     }
-    best = max(scores, key=scores.get)
-    return best if scores[best] >= 2 else UNKNOWN
+
+
+def classify(pages) -> str:
+    text = "\n".join(p.get("full_text") or "" for p in pages)
+    scores_ = scores(text)
+    best = max(scores_, key=scores_.get)
+    return best if scores_[best] >= 2 else UNKNOWN

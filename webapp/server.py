@@ -7,7 +7,7 @@ import tempfile
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -19,7 +19,7 @@ from form135_builder.section_46_validator import summarize_donations
 from form135_builder.tax_calculator import estimate_refund
 from form135_builder.tax_years import RESIDENT_BASE_CREDIT_POINTS, TAX_YEARS, supported_years, within_refund_window
 from orchestrator import document_classifier as dc
-from orchestrator.pipeline import process_file
+from orchestrator.pipeline import ProcessedDocument, process_file
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
@@ -68,7 +68,8 @@ def meta():
 
 
 @app.post("/api/documents")
-async def documents(files: list[UploadFile] = File(...)):
+async def documents(files: list[UploadFile] = File(...), password: str = Form(""),
+                    doc_type: str = Form("")):
     results = []
     for f in files:
         name = os.path.basename(f.filename or "file")
@@ -81,11 +82,17 @@ async def documents(files: list[UploadFile] = File(...)):
             tmp.write(await f.read())
             path = tmp.name
         try:
-            doc = process_file(path, display_name=name)
+            forced = doc_type if doc_type in dc.LABELS_HE and doc_type != dc.UNKNOWN else None
+            try:
+                doc = process_file(path, forced_type=forced, display_name=name, password=password or None)
+            except Exception as e:  # parser bug: report it instead of failing the whole request
+                doc = ProcessedDocument(source_file=name, doc_type=forced or dc.UNKNOWN,
+                                        error=f"שגיאה בניתוח הקובץ: {e}", error_code="parse_error")
         finally:
             os.unlink(path)
         item = {"source_file": name, "doc_type": doc.doc_type,
-                "doc_type_he": dc.LABELS_HE[doc.doc_type], "error": doc.error}
+                "doc_type_he": dc.LABELS_HE[doc.doc_type], "error": doc.error,
+                "error_code": doc.error_code}
         if doc.doc_type == dc.FORM_106 and doc.parsed:
             item["employer"] = employer_json(doc.parsed)
         elif doc.doc_type == dc.DONATION_RECEIPT and doc.parsed:
