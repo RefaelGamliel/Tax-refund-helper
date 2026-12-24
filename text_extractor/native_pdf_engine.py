@@ -53,7 +53,8 @@ def extract_text_from_native_pdf(pdf_path, password=None):
                     {"text": w["text"], "bbox": [w["x0"], w["top"], w["x1"], w["bottom"]]}
                     for w in page.extract_words()
                 ]
-                pages.append({"page_num": i + 1, "full_text": page_text, "words": words_data})
+                pages.append({"page_num": i + 1, "full_text": page_text, "words": words_data,
+                              "width": float(page.width)})
     except PDFPasswordRequired:
         raise
     except Exception as e:

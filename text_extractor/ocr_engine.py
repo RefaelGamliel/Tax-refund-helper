@@ -68,7 +68,8 @@ def process_image_to_data(image, page_num=1):
         })
         full_text.append(text)
 
-    return {"page_num": page_num, "full_text": " ".join(full_text), "words": words_list}
+    return {"page_num": page_num, "full_text": " ".join(full_text), "words": words_list,
+            "width": float(image.size[0])}
 
 
 def _render_with_pdfium(pdf_path, password=None, scale=300 / 72):

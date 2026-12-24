@@ -44,6 +44,40 @@ def make_form_106(path, year=2024, income="185,432", tax="21,560", issuer_line="
     return path
 
 
+def make_official_106(path, blank, year=2024, amounts=None):
+    """Fill the Tax Authority's blank Form 106 with invented amounts.
+
+    amounts: printed code -> (current year, previous year); None = empty cell."""
+    import io
+
+    import pdfplumber
+    from pypdf import PdfReader, PdfWriter
+
+    with pdfplumber.open(blank) as pdf:
+        height = float(pdf.pages[0].height)
+        codes = [{w["text"]: w for w in p.extract_words() if w["x1"] < 75} for p in pdf.pages]
+    writer = PdfWriter()
+    for n, page in enumerate(PdfReader(blank).pages):
+        buf = io.BytesIO()
+        c = _canvas(buf)
+        c.drawString(270, height - 63, str(year) if n == 0 else "")
+        if n == 0:
+            c.drawRightString(530, height - 104, get_display("חברת הדוגמה"))
+            c.drawRightString(120, height - 104, "912345678")
+            c.drawRightString(530, height - 131, get_display("פלוני אלמוני"))
+            c.drawRightString(120, height - 131, "000000018")
+        for code, values in (amounts or {}).items():
+            w = codes[n].get(code)
+            for x, value in zip((215, 135), values if w else ()):
+                if value:
+                    c.drawRightString(x, height - w["bottom"] + 1, value)
+        c.save()
+        page = writer.add_page(page)
+        page.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
+    writer.write(path)
+    return path
+
+
 def make_form_106_table(path, year=2019, id_number="00000018"):
     """Income appendix style: details in tables (header row, values below it) and
     codes in parentheses. The ID has 8 digits (no leading zero)."""
@@ -52,6 +86,7 @@ def make_form_106_table(path, year=2019, id_number="00000018"):
     def right(x, y, text):
         c.drawRightString(x, y, get_display(text))
 
+    right(520, 800, "רשות המסים בישראל")
     right(409, 750, f"אישור על הכנסות לשנת המס {year}")
     right(439, 726, "שם פרטי")
     right(317, 726, "שם משפחה")

@@ -15,6 +15,7 @@ from orchestrator.base_parser import BaseParser
 
 from .amounts import is_id_like, parse_amount
 from .codes import CODE_TO_KEY, FIELDS_106
+from .layouts_106 import detect_layout, page_scale
 from .models import EmployerYear, ExtractedField
 
 CODE_TOKEN_RE = re.compile(r"^\(?(\d{3})(?:/(\d{3}))?\)?$")
@@ -118,10 +119,18 @@ class GenericForm106Parser(BaseParser):
     # ---- main entry --------------------------------------------------------
     def parse(self, pages, source_file) -> EmployerYear:
         result = EmployerYear(source_file=source_file, issuer=self.issuer)
+        # Recognize the layout first; a known one tells where each field is
+        layout = detect_layout(pages)
+        if layout:
+            result.layout, result.layout_he = layout.name, layout.name_he
         result.tax_year = self.extract_year(pages)
         result.employer_tax_file, result.employee_id = self.extract_ids(pages)
         result.employer_name = self.extract_employer_name(pages)
-        result.fields = self.extract_fields(pages, source_file, result)
+        if layout:
+            result.fields = self.extract_by_layout(layout, pages, source_file, result)
+        else:
+            result.fields = self.extract_fields(pages, source_file, result)
+            result.warnings.append("מבנה הטופס לא מוכר, ולכן הסכומים אותרו בחיפוש כללי. כדאי להשוות אותם לטופס")
         if "taxable_income" not in result.fields:
             result.warnings.append("לא נמצאה הכנסה חייבת (קוד 158/172)")
         if "tax_withheld" not in result.fields:
@@ -130,6 +139,36 @@ class GenericForm106Parser(BaseParser):
             result.warnings.append("לא זוהתה שנת המס")
         self.validate(result)
         return result
+
+    def extract_by_layout(self, layout, pages, source_file, result) -> dict:
+        """Read each field from its code's row and the layout's amount column."""
+        fields = {}
+        for page, in_column in zip(pages, layout.amount_columns(pages)):
+            words = normalize_words(page.get("words", []))
+            tolerance = layout.row_tolerance * page_scale(page)
+            for w in words:
+                m = CODE_TOKEN_RE.match(w["text"])
+                if not m or in_column(w):
+                    continue
+                key = next((CODE_TO_KEY[c] for c in m.groups() if c in CODE_TO_KEY), None)
+                if not key:
+                    continue
+                cells = [(abs(_center_y(o) - _center_y(w)), o["text"]) for o in words
+                         if in_column(o) and not is_id_like(o["text"]) and parse_amount(o["text"]) is not None]
+                cells = [c for c in cells if c[0] <= tolerance]
+                if not cells:
+                    continue
+                text = min(cells)[1]
+                value = parse_amount(text)
+                code_label = "/".join(FIELDS_106[key]["codes"])
+                if key in fields:
+                    if fields[key].value != value:
+                        result.warnings.append(
+                            f"קוד {code_label}: נמצאו כמה ערכים ({fields[key].value}, {value}); נלקח הראשון")
+                    continue
+                fields[key] = ExtractedField(key=key, value=value, source_file=source_file,
+                                             source_label=f"קוד {code_label} → {text}", confidence=0.9)
+        return fields
 
     # ---- pieces (override per issuer as needed) -----------------------------
     def extract_fields(self, pages, source_file, result) -> dict:
@@ -215,7 +254,7 @@ class GenericForm106Parser(BaseParser):
         candidates = Counter()
         for page in pages:
             text = page.get("full_text") or ""
-            for m in re.finditer(r"(?:לשנת המס|שנת המס|לשנת|שנת)\s*:?\s*(20[1-3]\d)", text):
+            for m in re.finditer(r"(?:לשנת המס|שנת המס|שנת מס(?:\s*\(1\))?|לשנת|שנת)\s*:?\s*(20[1-3]\d)", text):
                 candidates[int(m.group(1))] += 5
             for w in page.get("words", []):
                 m = YEAR_RE.match(w["text"])
@@ -265,7 +304,10 @@ class GenericForm106Parser(BaseParser):
                 continue
             row = sorted((w for w in words if _same_line(title, w)), key=lambda w: -w["bbox"][2])
             i = next(k for k, w in enumerate(row) if w is title)
-            if i == 0 or row[i - 1]["text"] != "שם" or i + 1 == len(row):
+            before = [w["text"] for w in row[:i]]
+            while before and before[-1] in ("של", "מלא"):   # "שם מלא של המעסיק"
+                before.pop()
+            if not before or before[-1] != "שם" or i + 1 == len(row):
                 continue
             next_header = row[i + 1]
             if next_header["text"].strip(":") not in HEADER_WORDS:
@@ -276,6 +318,8 @@ class GenericForm106Parser(BaseParser):
             if below:
                 first = min(below, key=_center_y)
                 line = sorted((w for w in below if _same_line(first, w)), key=lambda w: -w["bbox"][2])
+                if line[0]["text"] == "שם":   # the next header row: the cell is empty
+                    continue
                 return " ".join(w["text"] for w in line)
         return ""
 

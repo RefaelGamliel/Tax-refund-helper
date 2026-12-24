@@ -44,7 +44,8 @@ def employer_json(e: EmployerYear):
     return {
         "source_file": os.path.basename(e.source_file), "employer_name": e.employer_name,
         "employer_tax_file": e.employer_tax_file, "employee_id": e.employee_id,
-        "tax_year": e.tax_year, "issuer": e.issuer, "issuer_he": ISSUERS_HE.get(e.issuer, e.issuer),
+        "tax_year": e.tax_year, "issuer": e.issuer, "layout": e.layout,
+        "issuer_he": e.layout_he or ISSUERS_HE.get(e.issuer, e.issuer),
         "fields": {k: {"value": _num(f.value), "label": f.source_label, "confidence": f.confidence}
                    for k, f in e.fields.items()},
         "warnings": e.warnings,

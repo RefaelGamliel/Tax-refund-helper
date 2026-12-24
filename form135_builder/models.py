@@ -24,6 +24,8 @@ class EmployerYear:
     employee_id: str = ""
     tax_year: Optional[int] = None
     issuer: str = "generic"       # payroll vendor module that parsed it
+    layout: str = ""              # recognized page layout (layouts_106), "" if unknown
+    layout_he: str = ""
     fields: dict = field(default_factory=dict)   # key -> ExtractedField
     warnings: list = field(default_factory=list)
 
