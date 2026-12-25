@@ -61,7 +61,9 @@ def _analyze(template_path, max_top):
         for pi, page in enumerate(pdf.pages[:2]):
             sizes.append((float(page.width), float(page.height)))
             for w in page.extract_words(extra_attrs=["size"]):
-                if re.fullmatch(r"\d{3}", w["text"]) and w["top"] < max_top:
+                if re.fullmatch(r"\d{3}", w["text"]) and (
+                        w["top"] > 430 if pi == 0 else w["top"] < max_top):
+                    # page 1 starts with the form's own number (135); page 2 ends with an office-use area
                     codes.setdefault(w["text"], (pi, w["x0"], w["bottom"], w["size"]))
             # printed years: runs of chars forming 20xx
             chars = page.chars
@@ -93,6 +95,27 @@ def load_layout(template_year):
         return json.load(f)
 
 
+def _text_values(data) -> dict:
+    """Printed texts that are not a personal detail exactly as typed."""
+    p = data.personal
+    mail = ", ".join(x for x in (p.get("address"), p.get("city")) if x)
+    out = {
+        "address": mail,
+        "home_address": p.get("home_address") or mail,
+        "home_zip_code": p.get("home_zip_code") if p.get("home_address") else p.get("zip_code"),
+        "id_number_p2": p.get("id_number"),
+        "bank_number": p.get("bank_name") if str(p.get("bank_name", "")).strip().isdigit() else "",
+        "account_holder": " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x),
+        "forms_106_count": str(len(data.employers)) if data.employers else "",
+    }
+    for owner, prefix in (("filer", ""), ("spouse", "spouse_")):
+        names = [e["name"] for e in sorted(data.employers, key=lambda e: -e["income"])
+                 if e.get("owner", "filer") == owner and e["name"]]
+        for key, name in zip(("employer_name", "other_employer_1", "other_employer_2"), names):
+            out[prefix + key] = name
+    return out
+
+
 def render_official(data, template_year=None) -> bytes:
     from bidi.algorithm import get_display
     from pypdf import PdfReader, PdfWriter
@@ -119,26 +142,25 @@ def render_official(data, template_year=None) -> bytes:
     def y_of(pi, top):
         return sizes[pi][1] - top
 
-    def text_right(pi, x, y, text, size=9, ltr=False):
+    def text_right(pi, x, y, text, size=9, ltr=False, max_width=None, font="F135"):
         if not text:
             return
         c = canvases[pi]
-        c.setFont("F135", size)
+        width = pdfmetrics.stringWidth(str(text), font, size)
+        if max_width and width > max_width:      # shrink to the printed box
+            size *= max_width / width
+        c.setFont(font, size)
         c.drawRightString(x, y_of(pi, y), str(text) if ltr else get_display(str(text)))
 
     p = data.personal
     # personal details
     t = layout["text"]
+    printed = _text_values(data)
     for key, spec in t.items():
         if key.startswith("spouse_") and p.get("marital_status") != "נשוי/אה":
             continue
-        value = {
-            "id_number_p2": p.get("id_number"),
-            "bank_number": p.get("bank_name") if str(p.get("bank_name", "")).strip().isdigit() else "",
-            "account_holder": " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x),
-            "forms_106_count": str(len(data.employers)) if data.employers else "",
-        }.get(key, p.get(key))
-        text_right(spec["page"], spec["x"], spec["y"], value, ltr=spec.get("ltr", False))
+        text_right(spec["page"], spec["x"], spec["y"], printed.get(key, p.get(key)), ltr=spec.get("ltr", False),
+                   max_width=spec.get("max_width"))
 
     married = p.get("marital_status") == "נשוי/אה"
     for layout_key, value_key in (("birth_date", "birth_date"), ("spouse_birth_date", "spouse_birth_date")):
@@ -179,6 +201,11 @@ def render_official(data, template_year=None) -> bytes:
         if "cells" in spot:      # one digit per printed cell, aligned to the right
             for x, digit in zip(reversed(spot["cells"]), reversed(value)):
                 c.drawCentredString(x, y, digit)
+        elif "right" in spot:    # free text on a line
+            text_right(spot["page"], spot["right"], spot["y"], value, spot["size"], max_width=spot["max_width"],
+                       font="F135B")
+        elif "date_x" in spot:   # a whole date on a line
+            c.drawCentredString(spot["date_x"], y, "/".join(reversed(value.split("-"))))
         elif "day_x" in spot:
             year, month, day = value.split("-")
             for x, part in ((spot["day_x"], day), (spot["month_x"], month), (spot["year_x"], year)):
@@ -189,8 +216,6 @@ def render_official(data, template_year=None) -> bytes:
     # amounts by code
     off = layout["code_offset"]
     amounts = dict(data.codes)
-    if "042" in amounts and "040" not in amounts:
-        amounts["040"] = amounts["042"]      # total withheld (only salary withholding is known)
     missing = []
     for code, value in amounts.items():
         if code not in codes:
@@ -202,6 +227,13 @@ def render_official(data, template_year=None) -> bytes:
         c = canvases[pi]
         c.setFont("F135B", 9.5)
         c.drawRightString(x0 + off["dx"], y_of(pi, bottom + off["dy"]), f"{value:,.0f}")
+
+    # tax withheld from salary, by spouse (the 042 box holds the total)
+    split = layout.get("withheld_split")
+    if split and any(e.get("owner") == "spouse" for e in data.employers):
+        for owner in ("filer", "spouse"):
+            total = sum(e["tax"] for e in data.employers if e.get("owner", "filer") == owner)
+            text_right(split["page"], split[f"{owner}_x"], split["y"], f"{total:,.0f}", ltr=True)
 
     # replace printed year
     if template_year != data.tax_year:

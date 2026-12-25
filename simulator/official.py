@@ -150,7 +150,11 @@ def fill_page(page, codes: dict, married: bool | None, year: int | None = None, 
         if page.locator(sel).count() == 0:
             missing.append(code)
             continue
-        page.fill(sel, str(int(round(float(value)))))
+        try:
+            page.fill(sel, str(int(round(float(value)))), timeout=3000)
+        except Exception:        # locked: the site sets it in one of its wizards
+            missing.append(code)
+            continue
         page.dispatch_event(sel, "blur")
         filled.append(code)
     missing += fill_details(page, details)

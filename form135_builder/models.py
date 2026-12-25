@@ -19,6 +19,7 @@ class ExtractedField:
 class EmployerYear:
     """Data from one Form 106 (one employer, one tax year)."""
     source_file: str
+    owner: str = "filer"          # whose employer: "filer" / "spouse"
     employer_name: str = ""
     employer_tax_file: str = ""   # תיק ניכויים
     employee_id: str = ""
@@ -51,12 +52,19 @@ class DonationReceipt:
 class PersonalDetails:
     first_name: str = ""
     last_name: str = ""
+    father_name: str = ""
     id_number: str = ""
     birth_date: str = ""
-    address: str = ""
+    address: str = ""              # for mail
     city: str = ""
     zip_code: str = ""
-    phone: str = ""
+    home_address: str = ""         # only when different from the mail address
+    home_zip_code: str = ""
+    phone: str = ""                # mobile
+    phone_other: str = ""
+    occupation: str = ""
+    employer_address: str = ""
+    work_phone: str = ""
     email: str = ""
     marital_status: str = ""       # in the tax year
     sex: str = ""                  # "זכר" / "נקבה"
@@ -68,3 +76,7 @@ class PersonalDetails:
     spouse_id_number: str = ""
     spouse_birth_date: str = ""
     spouse_sex: str = ""
+    spouse_father_name: str = ""
+    spouse_occupation: str = ""
+    spouse_employer_address: str = ""
+    spouse_work_phone: str = ""

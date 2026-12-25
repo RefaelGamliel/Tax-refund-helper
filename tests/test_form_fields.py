@@ -1,0 +1,91 @@
+import io
+
+import pdfplumber
+import pytest
+from fastapi.testclient import TestClient
+
+from form135_builder.amount_fields import ROWS, applicable_amounts, offered
+from form135_builder.credit_fields import applicable_credits
+from form135_builder.final_report_builder import build_form135_data, render_form135
+from form135_builder.models import PersonalDetails
+from form135_builder.official_form import render_official
+from webapp.server import app
+
+client = TestClient(app)
+
+
+def _words(pdf, page):
+    with pdfplumber.open(io.BytesIO(pdf)) as doc:
+        return doc.pages[page].extract_words()
+
+
+@pytest.mark.parametrize("year", [2019, 2020])
+def test_every_amount_is_printed_beside_its_code(year):
+    amounts = {code: 1001 + n for n, (code, (row, _)) in enumerate(ROWS.items()) if offered(row, year)}
+    data = build_form135_data(year, PersonalDetails(marital_status="נשוי/אה"), [], amounts=amounts)
+    pdf, mode = render_form135(data)
+    assert mode == "official" and render_official.last_missing_codes == []
+    words = [w for w in _words(pdf, 0) if w["top"] > 430] + _words(pdf, 1)    # below the page title
+    for code, value in amounts.items():
+        w = [w for w in words if w["text"] == f"{value:,}"]
+        assert len(w) == 1, code
+        assert any(c["text"] == code and 0 < c["x0"] - w[0]["x1"] < 12 and abs(c["bottom"] - w[0]["bottom"]) < 5
+                   for c in words), code
+
+
+def test_amount_rules():
+    assert applicable_amounts({"194": 5, "196": 5, "213": 5, "059": 0}, False, 2019) == {"194": 5}
+    assert set(applicable_amounts({"053": 1, "050": 1}, False, 2020)) == {"050"}
+    for bad in ({"158": 1}, {"194": -1}, {"194": float("nan")}):
+        with pytest.raises(ValueError):
+            applicable_amounts(bad, False, 2020)
+
+
+def test_locality_rules():
+    ok = {"locality": "יישוב", "locality_from": "2020-01-01", "locality_to": "2020-12-31"}
+    assert applicable_credits(ok, False, tax_year=2020) == ok
+    for change in ({"locality": ""}, {"locality_from": "2019-12-31"}, {"locality_to": ""},
+                   {"locality_from": "2020-06-01", "locality_to": "2020-05-01"}):
+        with pytest.raises(ValueError):
+            applicable_credits({**ok, **change}, False, tax_year=2020)
+
+
+BODY = {"year": 2020, "personal": {"marital_status": "נשוי/אה", "address": "Example 1", "city": "Town"},
+        "employers": [{"employer_name": "MINE", "fields": {"taxable_income": 100000, "tax_withheld": 9000}},
+                      {"employer_name": "THEIRS", "owner": "spouse",
+                       "fields": {"taxable_income": 70000, "tax_withheld": 4000, "life_insurance": 300}}],
+        "credits": {"locality": "Galil", "locality_from": "2020-01-01", "locality_to": "2020-06-25",
+                    "security_income": "54321"}}
+
+
+def test_spouse_employer_goes_to_the_spouse_column():
+    r = client.post("/api/form135", json=BODY)
+    assert r.headers["x-form-mode"] == "official" and r.headers["x-missing-codes"] == ""
+    first, second = _words(r.content, 0), _words(r.content, 1)
+    x = {w["text"]: w["x1"] for w in first + second}
+    assert x["100,000"] > 200 > x["70,000"] and x["300"] < 320
+    assert x["MINE"] > 400 and x["THEIRS"] < 200
+    assert {"13,000", "9,000", "4,000", "Galil", "01/01/2020", "25/06/2020"} <= set(x)
+    assert "54321" in "".join(w["text"] for w in second)      # the form has spaces under this line
+    assert sum(w["text"] == "Town" for w in first) == 2       # mail and home address
+    single = {**BODY, "personal": {"marital_status": "רווק/ה"}}
+    assert "70,000" not in {w["text"] for w in _words(client.post("/api/form135", json=single).content, 0)}
+    assert client.post("/api/estimate", json=BODY).json()["estimate"]["tax_withheld"] == 9000
+
+
+def test_salary_tax_is_not_repeated_as_other_withholding(monkeypatch):
+    """042 is tax from Form 106; 040 is tax from other income. The site adds them up."""
+    import webapp.server as srv
+    from simulator import official
+    sent = {}
+    monkeypatch.setattr(srv, "_playwright_available", lambda: True)
+    monkeypatch.setattr(official, "start_in_background", lambda *a: sent.update(args=a) or True)
+    r = client.post("/api/simulator", json=BODY).json()
+    codes = sent["args"][1]
+    assert codes["042"] == 13000 and "040" not in codes
+    assert codes["158"] == 100000 and codes["172"] == 70000 and codes["081"] == 300
+    assert "Galil" not in repr(sent) and any("Galil" in m for m in r["manual"])   # the locality is not sent
+    words = _words(client.post("/api/form135", json=BODY).content, 1)
+    assert sum(w["text"] == "13,000" for w in words) == 1
+    client.post("/api/simulator", json={**BODY, "amounts": {"040": 500}})
+    assert sent["args"][1]["040"] == 500

@@ -5,17 +5,19 @@ import os
 import sys
 import tempfile
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from form135_builder.amount_fields import GROUPS as AMOUNT_GROUPS
 from form135_builder.checkboxes import GROUPS as CHECKBOX_GROUPS, applicable_checks
 from form135_builder.codes import FIELDS_106
 from form135_builder.credit_fields import applicable_credits, meta as credit_meta
 from form135_builder.final_report_builder import build_form135_data, render_form135
+from form135_builder.official_form import render_official
 from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
 from form135_builder.section_46_validator import summarize_donations
 from form135_builder.tax_calculator import estimate_refund
@@ -68,6 +70,7 @@ def meta():
         "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
         "checkboxes": CHECKBOX_GROUPS,
         "credits": credit_meta(),
+        "amounts": AMOUNT_GROUPS,
         "base_credit_points": RESIDENT_BASE_CREDIT_POINTS,
     }
 
@@ -102,6 +105,10 @@ async def documents(files: list[UploadFile] = File(...), password: str = Form(""
             item["employer"] = employer_json(doc.parsed)
         elif doc.doc_type == dc.DONATION_RECEIPT and doc.parsed:
             item["receipt"] = receipt_json(doc.parsed)
+        elif doc.doc_type == dc.ID_APPENDIX and doc.parsed:
+            a = doc.parsed
+            item["id_appendix"] = {"personal": a.personal, "spouse": a.spouse, "children": a.children,
+                                   "warnings": a.warnings}
         results.append(item)
     return results
 
@@ -109,6 +116,7 @@ async def documents(files: list[UploadFile] = File(...), password: str = Form(""
 # ---- calculation requests --------------------------------------------------------
 class EmployerIn(BaseModel):
     source_file: str = ""
+    owner: Literal["filer", "spouse"] = "filer"
     employer_name: str = ""
     employer_tax_file: str = ""
     tax_year: Optional[int] = None
@@ -130,6 +138,7 @@ class CalcIn(BaseModel):
     personal: dict[str, str] = {}
     checks: list[str] = []
     credits: dict[str, str] = {}
+    amounts: dict[str, float] = {}
 
 
 def _year_of(date_text):
@@ -145,7 +154,8 @@ def _build(req: CalcIn):
     for e in req.employers:
         if e.tax_year not in (None, req.year):
             continue
-        emp = EmployerYear(source_file=e.source_file or "הזנה ידנית", employer_name=e.employer_name,
+        emp = EmployerYear(source_file=e.source_file or "הזנה ידנית", owner=e.owner,
+                           employer_name=e.employer_name,
                            employer_tax_file=e.employer_tax_file, tax_year=req.year)
         for key, value in e.fields.items():
             if key in FIELDS_106 and value:
@@ -155,9 +165,10 @@ def _build(req: CalcIn):
     receipts = [DonationReceipt(source_file=r.source_file or "הזנה ידנית", amount=Decimal(str(r.amount)),
                                 date=r.date, tax_year=_year_of(r.date))
                 for r in req.receipts if r.include and r.amount]
-    income = sum((e.amount("taxable_income") for e in employers), Decimal(0))
-    withheld = sum((e.amount("tax_withheld") for e in employers), Decimal(0))
-    via_employer = sum((e.amount("donations_106") for e in employers), Decimal(0))
+    own = [e for e in employers if e.owner == "filer"]     # the estimate covers the filer only
+    income = sum((e.amount("taxable_income") for e in own), Decimal(0))
+    withheld = sum((e.amount("tax_withheld") for e in own), Decimal(0))
+    via_employer = sum((e.amount("donations_106") for e in own), Decimal(0))
     summary = summarize_donations(receipts, req.year, income, via_employer)
     est = estimate_refund(req.year, income, withheld,
                           credit_points=RESIDENT_BASE_CREDIT_POINTS + req.extra_points,
@@ -188,12 +199,13 @@ def form135(req: CalcIn):
     personal = PersonalDetails(**{k: v for k, v in req.personal.items() if k in known})
     try:
         data = build_form135_data(req.year, personal, employers, s, est, checks=req.checks,
-                                  credits=req.credits)
+                                  credits=req.credits, amounts=req.amounts)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     pdf, mode = render_form135(data)
+    missing = getattr(render_official, "last_missing_codes", []) if mode != "summary" else []
     return Response(pdf, media_type="application/pdf",
-                    headers={"X-Form-Mode": mode,
+                    headers={"X-Form-Mode": mode, "X-Missing-Codes": ", ".join(missing),
                              "Content-Disposition": f'attachment; filename="form135_{req.year}.pdf"'})
 
 
@@ -206,15 +218,17 @@ def open_official_simulator(req: CalcIn):
     from simulator import official
     from simulator.details import build_details, manual_reminders
     employers, s, est, _ = _build(req)
-    data = build_form135_data(req.year, PersonalDetails(), employers, s)
-    codes = {k: float(v) for k, v in data.codes.items() if v}
-    if "042" in codes:
-        codes.setdefault("040", codes["042"])
     status = req.personal.get("marital_status", "")
+    try:
+        data = build_form135_data(req.year, PersonalDetails(marital_status=status), employers, s,
+                                  amounts=req.amounts)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    codes = {k: float(v) for k, v in data.codes.items() if v}
     married = True if status == "נשוי/אה" else (False if status else None)
     try:
         checks = applicable_checks(req.checks, bool(married))
-        credits = applicable_credits(req.credits, bool(married), checks)
+        credits = applicable_credits(req.credits, bool(married), checks, req.year)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     if not _playwright_available():

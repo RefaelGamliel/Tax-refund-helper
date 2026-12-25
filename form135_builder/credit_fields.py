@@ -50,10 +50,30 @@ ROWS = [
      "keys": ["study_code", "spouse_study_code"], "codes": ["181", "182"]},
     {"he": "שנת סיום ההתמחות", "type": "year", "keys": ["residency_year", "spouse_residency_year"],
      "codes": ["181", "182"], "hint": "רק אם הייתה התמחות"},
+    {"he": "דחיית נקודת זיכוי לשנה הבאה: מספר הילדים שנולדו בשנת המס", "type": "number", "min": 1, "max": 9,
+     "keys": ["code_361", "code_362"], "codes": ["361", "362"],
+     "hint": "ממלאת האם בלבד, בעמודה שלה. יש לצרף טופס 116ד"},
+    {"he": "דחיית נקודת זיכוי שביקשתי בשנה הקודמת: מספר הילדים שנולדו אז", "type": "number", "min": 1, "max": 9,
+     "keys": ["code_361_previous", "code_362_previous"], "codes": ["361", "362"]},
 ]
 
+# The tax-benefit locality is one answer for the filer and the spouse together
+LOCALITY_ROWS = [
+    {"he": "יישוב מזכה שגרתי בו (אני ובן/בת זוגי)", "type": "text", "max": 40, "keys": ["locality"],
+     "hint": "יש לצרף טופס 1312א מהרשות המקומית. אין זיכוי חייל משוחרר נוסף על זיכוי יישוב באותה תקופה"},
+    {"he": "גרתי ביישוב מתאריך", "type": "tax_date", "keys": ["locality_from"]},
+    {"he": "גרתי ביישוב עד תאריך", "type": "tax_date", "keys": ["locality_to"]},
+    {"he": "יישוב מזכה אחר שעברתי אליו במהלך השנה", "type": "text", "max": 40, "keys": ["locality_2"]},
+    {"he": "ביישוב האחר מתאריך", "type": "tax_date", "keys": ["locality_from_2"]},
+    {"he": "ביישוב האחר עד תאריך", "type": "tax_date", "keys": ["locality_to_2"]},
+    {"he": "תוספת פעילות רמה א של כוחות הביטחון: ההכנסה בש\"ח", "type": "number", "min": 1, "max": 9_999_999,
+     "keys": ["security_income"]},
+]
+PERIODS = [("locality_from", "locality_to"), ("locality_from_2", "locality_to_2")]
+
 # Details that are meaningless without each other
-TOGETHER = [("discharge_month", "discharge_year", "service_months"), ("study_year", "study_code")]
+TOGETHER = [("locality", "locality_from", "locality_to"), ("locality_2", "locality_from_2", "locality_to_2"),
+            ("discharge_month", "discharge_year", "service_months"), ("study_year", "study_code")]
 
 FIRST_YEAR = 1950
 
@@ -63,7 +83,7 @@ def _specs():
     for row in CHILD_ROWS:
         for age in CHILD_AGES:
             specs[f"children_{row['code']}_{age['key']}"] = {"type": "number", "min": 1, "max": 20, "who": row["who"]}
-    for row in ROWS:
+    for row in ROWS + LOCALITY_ROWS:
         for key, who in zip(row["keys"], (None, "married")):
             specs[key] = {**row, "who": who}
     return specs
@@ -72,9 +92,14 @@ def _specs():
 SPECS = _specs()
 
 
-def _check(key, value, spec):
+def _check(key, value, spec, tax_year):
     try:
-        if spec["type"] == "date":
+        if spec["type"] == "text":
+            ok = len(value) <= spec["max"] and value.isprintable()
+        elif spec["type"] == "tax_date":
+            year = datetime.date.fromisoformat(value).year
+            ok = tax_year is None or year == tax_year
+        elif spec["type"] == "date":
             ok = FIRST_YEAR <= datetime.date.fromisoformat(value).year <= datetime.date.today().year
         elif spec["type"] == "year":
             ok = FIRST_YEAR <= int(value) <= datetime.date.today().year
@@ -86,7 +111,7 @@ def _check(key, value, spec):
         raise ValueError(f"invalid value for {key}")
 
 
-def applicable_credits(values, married, checks=()) -> dict:
+def applicable_credits(values, married, checks=(), tax_year=None) -> dict:
     """Filled details that apply to this filer. Raises ValueError on invalid ones."""
     out = {}
     for key, value in (values or {}).items():
@@ -99,13 +124,16 @@ def applicable_credits(values, married, checks=()) -> dict:
             continue
         if "requires_any" in spec and not set(spec["requires_any"]) & set(checks):
             continue
-        _check(key, value, spec)
+        _check(key, value, spec, tax_year)
         out[key] = value
     for group in TOGETHER:
         for prefix in ("", "spouse_"):
             present = [prefix + k in out for k in group]
             if any(present) and not all(present):
                 raise ValueError(f"incomplete details: {', '.join(prefix + k for k in group)}")
+    for start, end in PERIODS:
+        if start in out and out[start] > out[end]:
+            raise ValueError(f"{start} is after {end}")
     return out
 
 
@@ -125,5 +153,6 @@ def form_values(credits) -> dict:
 
 
 def meta():
-    return {"ages": CHILD_AGES, "children": CHILD_ROWS, "rows": ROWS, "together": TOGETHER,
+    return {"ages": CHILD_AGES, "children": CHILD_ROWS, "rows": ROWS, "locality": LOCALITY_ROWS, "periods": PERIODS,
+            "together": TOGETHER,
             "first_year": FIRST_YEAR, "last_year": datetime.date.today().year}

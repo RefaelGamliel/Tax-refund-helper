@@ -14,6 +14,7 @@ import os
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 
+from .amount_fields import ROWS as AMOUNT_ROWS, applicable_amounts
 from .checkboxes import applicable_checks
 from .codes import DONATIONS_135_CODE, FIELDS_106
 from .credit_fields import applicable_credits
@@ -44,23 +45,27 @@ class Form135Data:
 
 
 def build_form135_data(tax_year, personal, employers, donation_summary=None, estimate=None, checks=(),
-                       credits=None):
+                       credits=None, amounts=None):
     data = Form135Data(tax_year=tax_year,
                        personal=asdict(personal) if hasattr(personal, "__dataclass_fields__") else dict(personal))
     married = data.personal.get("marital_status") == "נשוי/אה"
     data.checks = applicable_checks(checks, married)
-    data.credits = applicable_credits(credits, married, data.checks)
+    data.credits = applicable_credits(credits, married, data.checks, tax_year)
     for emp in employers:
         if emp.tax_year not in (None, tax_year):
             continue
+        spouse = emp.owner == "spouse"
+        if spouse and not married:
+            continue
         for key, f in emp.fields.items():
-            code = FIELDS_106[key]["codes"][0]
+            codes = FIELDS_106[key]["codes"]
+            code = codes[-1] if spouse else codes[0]
             data.codes[code] = data.codes.get(code, Decimal(0)) + Decimal(f.value)
             data.code_labels[code] = FIELDS_106[key]["he"]
             data.sources.setdefault(code, []).append(f"{f.value:,.0f} — {_ltr(os.path.basename(f.source_file))}")
         data.employers.append({
             "name": emp.employer_name, "tax_file": emp.employer_tax_file,
-            "income": emp.amount("taxable_income"), "tax": emp.amount("tax_withheld"),
+            "income": emp.amount("taxable_income"), "tax": emp.amount("tax_withheld"), "owner": emp.owner,
         })
     if donation_summary and donation_summary.total:
         code = DONATIONS_135_CODE
@@ -68,6 +73,9 @@ def build_form135_data(tax_year, personal, employers, donation_summary=None, est
         data.code_labels[code] = "תרומות לפי סעיף 46"
         data.sources.setdefault(code, []).append(
             f"{len(donation_summary.included)} קבלות: {donation_summary.total:,.0f}")
+    for code, amount in applicable_amounts(amounts, married, tax_year).items():
+        data.codes[code] = amount
+        data.code_labels[code] = AMOUNT_ROWS[code][0]["he"]
     if estimate is not None:
         data.estimate = {"tax_due": estimate.tax_due, "withheld": estimate.tax_withheld,
                          "refund": estimate.refund}

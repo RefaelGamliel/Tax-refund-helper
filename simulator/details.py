@@ -4,6 +4,8 @@
 # numbers, addresses, contact or bank details.
 #
 # "bzr" on the site is the registered spouse (the filer), "bz" the other one.
+import re
+
 from form135_builder.credit_fields import sum_ages
 
 CHECKS = {   # our checkbox -> (selector, description)
@@ -35,6 +37,12 @@ MANUAL = [
     (("return_date", "spouse_return_date"), "תושב חוזר, תאריך החזרה"),
     (("study_year", "spouse_study_year"), "סיום לימודים לתואר או למקצוע, שנת הסיום"),
     (("residency_year", "spouse_residency_year"), "סיום התמחות, שנת הסיום"),
+    (("code_361", "code_362"), "דחיית נקודת זיכוי לשנה הבאה, מספר הילדים שנולדו"),
+    (("code_361_previous", "code_362_previous"), "נקודת זיכוי שנדחתה מהשנה הקודמת, מספר הילדים"),
+    (("locality",), "יישוב מזכה"), (("locality_from",), "יישוב מזכה, מתאריך"), (("locality_to",), "יישוב מזכה, עד"),
+    (("locality_2",), "יישוב מזכה נוסף"), (("locality_from_2",), "יישוב נוסף, מתאריך"),
+    (("locality_to_2",), "יישוב נוסף, עד"),
+    (("security_income",), "תוספת פעילות של כוחות הביטחון, ההכנסה"),
 ]
 
 
@@ -53,7 +61,9 @@ def manual_reminders(credits) -> list:
         for key, who in zip(keys, ("", " (בן/בת הזוג)")):
             if credits.get(key):
                 value = credits[key]
-                out.append(f"{he}{who}: {'/'.join(reversed(value.split('-')))}")
+                if re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+                    value = "/".join(reversed(value.split("-")))
+                out.append(f"{he}{who}: {value}")
     return out
 
 

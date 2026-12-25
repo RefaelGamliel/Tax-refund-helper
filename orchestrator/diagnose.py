@@ -26,8 +26,14 @@ EXTRA_VOCAB = """
 תרומות תרומה סעיף 46 47 45א הפרשות המעביד הכנסה מבוטחת קצבה פיצויים נקודות זיכוי זיכוי סה"כ סך הכל
 תשלומים חודשים חודשי עבודה ברוטו נטו שכר דמי הבראה מילואים לידה אבטלה פטור פטורה תושב אזור
 שווי רכב טלפון ארוחות זקיפה זקיפת ביטוח לאומי בריאות מס מעסיק בן זוג בת זוג רשום הרשום
+ספח תעודת זהות מרשם האוכלוסין מצב אישי משפחתי מין מען יישוב ישוב רחוב בית מיקוד לאום ילדים הילדים פרטי
+פרטים אישיים האב האם לידה הלידה לועזי עברי משפחה פרטי קודם בן/בת הזוג
 עמוד מתוך תאריך הפקה הופק ע"י חילן מלם תים מיכפל סינאל שקלים ש"ח ₪ קוד שדה בטופס 135 1301
 """.split()
+
+
+# On the blank form these are only options, but on an ID appendix they are the holder's details
+PERSONAL_WORDS = re.compile("רווק|נשוי|נשוא|גרוש|אלמן|אלמנ|פרוד|זכר|נקבה")
 
 
 @lru_cache(maxsize=1)
@@ -44,7 +50,7 @@ def vocabulary():
         pass
     from text_extractor.hebrew import fix_word
     words |= {fix_word(w) for w in words}
-    return {w.strip(":;,.()") for w in words if w}
+    return {t for t in (w.strip(":;,.()") for w in words if w) if not PERSONAL_WORDS.search(t)}
 
 
 def mask(token):
@@ -125,6 +131,11 @@ def report(path, password=None, forced_type=None):
             p(f"  field {k}: {mask(str(f.value))}  via {mask_label(f.source_label)}")
         for w in e.warnings:
             p(f"  warning: {mask_numbers(w)}")
+
+    if doc.doc_type == dc.ID_APPENDIX and doc.parsed is not None:   # which details were found, never their values
+        a = doc.parsed
+        p(f"headings: {a.sections}  holder: {sorted(a.personal)}  spouse: {sorted(a.spouse)}  "
+          f"children with a birth date: {len(a.children)}")
 
     for pg in doc.pages:
         for w in pg.get("words", []):

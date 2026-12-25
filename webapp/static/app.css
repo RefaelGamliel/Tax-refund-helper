@@ -115,6 +115,11 @@ input[dir="ltr"] { text-align: right; }
 .credits td .hint { display: block; }
 .credits td .code { color: var(--muted); font-size: .8rem; }
 .credits td input { max-width: 170px; }
+.amount-group { border-top: 1px solid var(--line); padding: 10px 0; }
+.amount-group summary { cursor: pointer; font-weight: 600; }
+.child-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 6px 0; }
+.child-row input { width: 170px; }
+.child-row select { width: auto; min-width: 230px; }
 #childrenTable td input { min-width: 52px; padding: 7px 8px; }
 
 /* employer cards */

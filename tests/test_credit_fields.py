@@ -7,23 +7,24 @@ from fastapi.testclient import TestClient
 from form135_builder.credit_fields import CHILD_ROWS, FORM_COLUMNS, SPECS, applicable_credits, form_values
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.models import PersonalDetails
-from form135_builder.official_form import load_layout
+from form135_builder.official_form import available_templates, load_layout
 from webapp.server import app
 
 client = TestClient(app)
 
 
-def _chars(credits, status, checks=()):
-    data = build_form135_data(2019, PersonalDetails(marital_status=status), [], checks=checks, credits=credits)
+def _chars(credits, status, checks=(), year=2019):
+    data = build_form135_data(year, PersonalDetails(marital_status=status), [], checks=checks, credits=credits)
     with pdfplumber.open(io.BytesIO(render_form135(data)[0])) as doc:
         return [(pi, c["text"], (c["x0"] + c["x1"]) / 2, c["bottom"]) for pi, p in enumerate(doc.pages) for c in p.chars
                 if c["text"].isdigit() and "Arial" in c["fontname"] or "DejaVu" in c["fontname"]]
 
 
-def test_every_field_has_a_position():
+@pytest.mark.parametrize("year", available_templates())
+def test_every_field_has_a_position(year):
     children = {f"children_{r['code']}_{c}" for r in CHILD_ROWS for c in FORM_COLUMNS}
     others = {k for k in SPECS if not k.startswith("children_")}
-    assert set(load_layout(2019)["credit_fields"]) == children | others
+    assert set(load_layout(year)["credit_fields"]) == children | others
 
 
 def test_children_are_summed_into_the_form_columns():
@@ -31,13 +32,14 @@ def test_children_are_summed_into_the_form_columns():
     assert form_values(credits) == {"children_260_1_5": "3", "children_260_6_17": "1", "code_023": "1"}
 
 
-def test_values_are_printed_at_their_positions():
-    spots = load_layout(2019)["credit_fields"]
+@pytest.mark.parametrize("year", available_templates())
+def test_values_are_printed_at_their_positions(year):
+    spots = load_layout(year)["credit_fields"]
     values = {}
     for n, (key, spec) in enumerate(SPECS.items()):
-        if spec["who"] != "single":
+        if spec["who"] != "single" and spec["type"] not in ("text", "tax_date"):    # tested in test_form_fields
             values[key] = {"date": "2015-03-27", "year": "2018"}.get(spec["type"], str(n % 3 + 1))
-    chars = _chars(values, "נשוי/אה", ["new_immigrant"])
+    chars = _chars(values, "נשוי/אה", ["new_immigrant"], year)
 
     def digits(page, x, y, reach):
         found = sorted((cx, t) for p, t, cx, bottom in chars

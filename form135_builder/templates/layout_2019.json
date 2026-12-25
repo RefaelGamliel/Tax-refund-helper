@@ -1,129 +1,52 @@
 {
   "_comment": "Positions on form135_2019.pdf, in PDF points from the TOP-LEFT (pdfplumber coordinates). Text fields: right edge x, baseline y. Code boxes are found automatically by locating each code's label.",
   "source_year": 2019,
-  "pages": [
-    0,
-    1
-  ],
+  "pages": [0, 1],
   "text": {
-    "id_number": {
-      "page": 0,
-      "x": 543,
-      "y": 196
-    },
-    "last_name": {
-      "page": 0,
-      "x": 441,
-      "y": 196
-    },
-    "first_name": {
-      "page": 0,
-      "x": 541,
-      "y": 220
-    },
-    "father_name": {
-      "page": 0,
-      "x": 441,
-      "y": 220
-    },
-    "address": {
-      "page": 0,
-      "x": 417,
-      "y": 268
-    },
-    "zip_code": {
-      "page": 0,
-      "x": 279,
-      "y": 268
-    },
-    "phone": {
-      "page": 0,
-      "x": 108,
-      "y": 295
-    },
-    "email": {
-      "page": 0,
-      "x": 417,
-      "y": 295,
-      "ltr": true
-    },
-    "bank_account": {
-      "page": 0,
-      "x": 202,
-      "y": 404
-    },
-    "bank_branch": {
-      "page": 0,
-      "x": 84,
-      "y": 404
-    },
-    "bank_number": {
-      "page": 0,
-      "x": 50,
-      "y": 404
-    },
-    "account_holder": {
-      "page": 0,
-      "x": 394,
-      "y": 405
-    },
-    "id_number_p2": {
-      "page": 1,
-      "x": 222,
-      "y": 20
-    },
-    "forms_106_count": {
-      "page": 1,
-      "x": 509,
-      "y": 532
-    },
-    "spouse_id_number": {
-      "page": 0,
-      "x": 283,
-      "y": 196
-    },
-    "spouse_last_name": {
-      "page": 0,
-      "x": 180,
-      "y": 196
-    },
-    "spouse_first_name": {
-      "page": 0,
-      "x": 283,
-      "y": 220
-    }
+    "id_number": {"page": 0, "x": 543, "y": 196},
+    "last_name": {"page": 0, "x": 441, "y": 196},
+    "first_name": {"page": 0, "x": 541, "y": 220},
+    "father_name": {"page": 0, "x": 441, "y": 220},
+    "address": {"page": 0, "x": 417, "y": 268, "max_width": 132},
+    "zip_code": {"page": 0, "x": 279, "y": 268},
+    "phone": {"page": 0, "x": 108, "y": 295},
+    "email": {"page": 0, "x": 417, "y": 295, "ltr": true},
+    "bank_account": {"page": 0, "x": 202, "y": 404},
+    "bank_branch": {"page": 0, "x": 84, "y": 404},
+    "bank_number": {"page": 0, "x": 50, "y": 404},
+    "account_holder": {"page": 0, "x": 394, "y": 405},
+    "id_number_p2": {"page": 1, "x": 222, "y": 20},
+    "forms_106_count": {"page": 1, "x": 509, "y": 532},
+    "spouse_id_number": {"page": 0, "x": 283, "y": 196},
+    "spouse_last_name": {"page": 0, "x": 180, "y": 196},
+    "spouse_first_name": {"page": 0, "x": 283, "y": 220},
+    "spouse_father_name": {"page": 0, "x": 180, "y": 220, "max_width": 90},
+    "home_address": {"page": 0, "x": 183, "y": 268, "max_width": 112},
+    "home_zip_code": {"page": 0, "x": 66, "y": 268, "max_width": 35},
+    "phone_other": {"page": 0, "x": 191, "y": 295, "max_width": 74, "ltr": true},
+    "occupation": {"page": 0, "x": 541, "y": 331, "max_width": 95},
+    "employer_name": {"page": 0, "x": 441, "y": 331, "max_width": 148},
+    "employer_address": {"page": 0, "x": 541, "y": 357, "max_width": 165},
+    "work_phone": {"page": 0, "x": 368, "y": 357, "max_width": 75, "ltr": true},
+    "other_employer_1": {"page": 0, "x": 541, "y": 382, "max_width": 120},
+    "other_employer_2": {"page": 0, "x": 414, "y": 382, "max_width": 120},
+    "spouse_occupation": {"page": 0, "x": 282, "y": 331, "max_width": 95},
+    "spouse_employer_name": {"page": 0, "x": 180, "y": 331, "max_width": 148},
+    "spouse_employer_address": {"page": 0, "x": 282, "y": 357, "max_width": 165},
+    "spouse_work_phone": {"page": 0, "x": 108, "y": 357, "max_width": 75, "ltr": true},
+    "spouse_other_employer_1": {"page": 0, "x": 282, "y": 382, "max_width": 120},
+    "spouse_other_employer_2": {"page": 0, "x": 153, "y": 382, "max_width": 120}
   },
-  "birth_date": {
-    "page": 0,
-    "y": 220,
-    "day_x": 297,
-    "month_x": 314,
-    "year_x": 334
-  },
+  "birth_date": {"page": 0, "y": 220, "day_x": 297, "month_x": 314, "year_x": 334},
   "marital_status": {
     "page": 0,
     "y": 231,
     "size": 6,
-    "boxes": {
-      "רווק/ה": 443,
-      "נשוי/אה": 391,
-      "אלמן/ה": 340,
-      "גרוש/ה": 289,
-      "פרוד/ה": 237
-    }
+    "boxes": {"רווק/ה": 443, "נשוי/אה": 391, "אלמן/ה": 340, "גרוש/ה": 289, "פרוד/ה": 237}
   },
-  "code_offset": {
-    "dx": -4,
-    "dy": -1.5
-  },
+  "code_offset": {"dx": -4, "dy": -1.5},
   "code_occurrence_max_top": 700,
-  "spouse_birth_date": {
-    "page": 0,
-    "y": 220,
-    "day_x": 37,
-    "month_x": 53.5,
-    "year_x": 73.5
-  },
+  "spouse_birth_date": {"page": 0, "y": 220, "day_x": 37, "month_x": 53.5, "year_x": 73.5},
   "checkboxes": {
     "income_both": {"page": 0, "x": 480.3, "y": 96.9, "w": 6.1, "h": 6.1},
     "income_own": {"page": 0, "x": 355.8, "y": 96.9, "w": 6.1, "h": 6.1},
@@ -193,6 +116,18 @@
     "residency_year": {"page": 1, "y": 437.5, "cells": [101.3, 111.4, 121.6, 131.6]},
     "spouse_study_year": {"page": 1, "y": 468.5, "cells": [40.7, 50.9, 61.1, 71.3]},
     "spouse_study_code": {"page": 1, "y": 468.5, "cells": [81.5, 91.5]},
-    "spouse_residency_year": {"page": 1, "y": 468.5, "cells": [101.3, 111.4, 121.6, 131.6]}
-  }
+    "spouse_residency_year": {"page": 1, "y": 468.5, "cells": [101.3, 111.4, 121.6, 131.6]},
+    "locality": {"page": 1, "right": 452, "y": 458.6, "max_width": 75, "size": 8.5},
+    "locality_from": {"page": 1, "date_x": 325.5, "y": 458.6, "size": 7.5},
+    "locality_to": {"page": 1, "date_x": 269.6, "y": 458.6, "size": 7.5},
+    "locality_2": {"page": 1, "right": 418.5, "y": 470.7, "max_width": 42, "size": 8.5},
+    "locality_from_2": {"page": 1, "date_x": 325.5, "y": 470.7, "size": 7.5},
+    "locality_to_2": {"page": 1, "date_x": 269.6, "y": 470.7, "size": 7.5},
+    "security_income": {"page": 1, "x": 341.7, "y": 483.3, "size": 8.5},
+    "code_361": {"page": 1, "x": 140.7, "y": 154, "size": 8},
+    "code_361_previous": {"page": 1, "x": 112.4, "y": 165.3, "size": 8},
+    "code_362": {"page": 1, "x": 148.7, "y": 179.4, "size": 8},
+    "code_362_previous": {"page": 1, "x": 112.4, "y": 190.8, "size": 8}
+  },
+  "withheld_split": {"page": 1, "filer_x": 318, "spouse_x": 225, "y": 532}
 }

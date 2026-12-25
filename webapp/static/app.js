@@ -16,6 +16,8 @@ const state = {
   extraPoints: null,
   checks: new Set(),   // Form 135 boxes marked by the user
   credits: {},         // credit-point numbers and dates, by key
+  amounts: {},         // extra Form 135 amounts, by code
+  children: [],        // {id, docId, birth_date, place}
   calc: null,
 };
 let nextId = 1;
@@ -91,6 +93,7 @@ function go(n) {
   renderStepper();
   if (state.step === 2) renderIncome();
   if (state.step === 3) renderDonations();
+  if (state.step === 4) { renderChildren(); renderCredits(); }
   if (state.step === 5) renderSummary();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -139,7 +142,7 @@ async function sendDoc(doc, opts = {}) {
       const fields = {};
       const found = {};
       for (const [k, v] of Object.entries(e.fields)) { fields[k] = v.value; found[k] = v.value; }
-      state.employers.push({ id: nextId++, docId: doc.id, ...e, fields, found });
+      state.employers.push({ id: nextId++, docId: doc.id, owner: "filer", ...e, fields, found });
       doc.warnings = e.warnings;
       doc.summary = `${e.employer_name || "מעסיק"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
       if (!Object.keys(e.fields).length) {
@@ -151,6 +154,8 @@ async function sendDoc(doc, opts = {}) {
       state.receipts.push({ id: nextId++, docId: doc.id, ...r, include: true });
       doc.warnings = r.warnings;
       doc.summary = r.amount ? `סכום ${fmt(r.amount)}${r.date ? " · " + r.date : ""}` : "";
+    } else if (item.id_appendix) {
+      applyAppendix(doc, item.id_appendix);
     }
   } catch (err) {
     const msg = err instanceof TypeError ? "אין חיבור לשרת. ודאו שהחלון של python -m webapp עדיין פתוח." : String(err.message || err);
@@ -174,7 +179,8 @@ function docActions(d) {
   } else if (d.error_code === "unknown_type" || d.error_code === "unreadable") {
     box.innerHTML = `<span class="small muted">זה בעצם:</span>
                      <button class="btn" data-t="form_106">טופס 106</button>
-                     <button class="btn" data-t="donation_receipt">קבלה על תרומה</button>`;
+                     <button class="btn" data-t="donation_receipt">קבלה על תרומה</button>
+                     <button class="btn" data-t="id_appendix">ספח ת"ז</button>`;
     box.querySelectorAll("button").forEach((b) => {
       b.onclick = () => sendDoc(d, { doc_type: b.dataset.t, password: d.password });
     });
@@ -189,7 +195,55 @@ function prefillId(id) {
   if (id && !input.value) input.value = id;
 }
 
+// Fill empty fields only: what the user typed always wins
+function prefill(form, values, prefix = "") {
+  let count = 0;
+  for (const [key, value] of Object.entries(values)) {
+    const input = form.elements[prefix + key];
+    if (value && input && !input.value) { input.value = value; count++; }
+  }
+  return count;
+}
+
+function applyAppendix(doc, a) {
+  const form = $("#personalForm");
+  const spouseForm = $("#spouseForm");
+  const id = a.personal.id_number;
+  const mine = form.elements.id_number.value.trim().padStart(9, "0");
+  const known = form.elements.id_number.value.trim() !== "";
+  doc.warnings = [...a.warnings];
+  let filled;
+  if (id && known && id !== mine) {
+    // someone else's appendix: use it only when it is clearly the spouse's
+    if (a.spouse.id_number !== mine && spouseForm.elements.spouse_id_number.value.trim() !== id) {
+      doc.warnings.push("מספר הזהות בספח שונה מזה שכבר מולא בפרטים האישיים, ולכן לא מולאו ממנו פרטים. אם המספר שמולא שגוי, תקנו אותו והעלו את הספח שוב.");
+      doc.summary = "לא מולאו פרטים";
+      return;
+    }
+    filled = prefill(spouseForm, a.personal, "spouse_") + prefill(form, a.spouse);
+    if (a.personal.marital_status) filled += prefill(form, { marital_status: a.personal.marital_status });
+  } else {
+    filled = prefill(form, a.personal) + prefill(spouseForm, a.spouse, "spouse_");
+  }
+  // the two parents' appendices list the same children
+  state.children = state.children.filter((c) => c.docId !== doc.id);
+  const have = state.children.map((c) => c.birth_date);
+  for (const date of a.children) {
+    const i = have.indexOf(date);
+    if (i >= 0) have.splice(i, 1);
+    else state.children.push({ id: nextId++, docId: doc.id, birth_date: date, place: "" });
+  }
+  doc.summary = `מולאו ${filled} פרטים אישיים · ${a.children.length ? `ילדים: ${a.children.length}` : "לא נמצאו ילדים"}`;
+  if (a.personal.marital_status) doc.warnings.push("הספח מראה את המצב המשפחתי ביום ההנפקה. בדקו שזה היה המצב גם בסוף שנת המס.");
+  if (a.children.length) doc.warnings.push('בשלב "פרטים אישיים" צריך לבחור לכל ילד איפה הוא נספר.');
+  $("#spouseSection").hidden = !isMarried();
+  syncChildren();
+  syncChecks();
+}
+
 function removeDoc(id) {
+  state.children = state.children.filter((c) => c.docId !== id);
+  syncChildren();
   state.docs = state.docs.filter((d) => d.id !== id);
   state.employers = state.employers.filter((e) => e.docId !== id);
   state.receipts = state.receipts.filter((r) => r.docId !== id);
@@ -235,6 +289,7 @@ function autoYear() {
   const years = state.meta.years.map((y) => y.year);
   const best = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([y]) => Number(y)).find((y) => years.includes(y));
   state.year = best ?? state.year ?? years[years.length - 1];
+  syncChildren();
 }
 
 function renderYear() {
@@ -255,6 +310,7 @@ function renderYear() {
 $("#yearSelect").addEventListener("change", (e) => {
   state.year = Number(e.target.value);
   state.yearTouched = true;
+  syncChildren();
   renderIncome();
 });
 
@@ -278,6 +334,13 @@ function renderIncome() {
     name.value = emp.employer_name || "";
     name.oninput = () => (emp.employer_name = name.value);
     $(".name-slot", card).appendChild(name);
+    const owner = document.createElement("select");
+    owner.setAttribute("aria-label", "של מי המעסיק");
+    owner.style.width = "auto";
+    owner.innerHTML = `<option value="filer">המעסיק שלי</option><option value="spouse">המעסיק של בן/בת הזוג</option>`;
+    owner.value = emp.owner;
+    owner.onchange = () => { emp.owner = owner.value; };
+    $("header", card).appendChild(owner);
     if (!emp.docId) {
       const del = document.createElement("button");
       del.className = "icon-btn";
@@ -304,11 +367,46 @@ function renderIncome() {
     }
     wrap.appendChild(card);
   }
+  renderAmounts();
   renderIncomeTotals();
 }
 
+// ---------- extra amounts ----------
+const amountRows = () => state.meta.amounts.flatMap((g) => g.rows)
+  .filter((r) => state.year >= (r.from ?? 0) && state.year <= (r.until ?? 9999));
+const spouseAmounts = () => amountRows().filter((r) => state.amounts[r.codes[1]]).map((r) => r.codes[1]);
+
+function renderAmounts() {
+  const box = $("#amounts");
+  const open = $$("details", box).map((d) => d.open);
+  box.innerHTML = "";
+  state.meta.amounts.forEach((g, n) => {
+    const rows = g.rows.filter((r) => amountRows().includes(r));
+    const details = document.createElement("details");
+    details.className = "amount-group";
+    details.open = open[n] ?? rows.some((r) => r.codes.some((c) => state.amounts[c]));
+    details.innerHTML = `<summary>${esc(g.title)}</summary><table class="table credits"><thead><tr><th></th><th>אני</th><th>בן/בת הזוג</th></tr></thead><tbody></tbody></table>`;
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${esc(r.he)}${r.hint ? `<small class="hint">${esc(r.hint)}</small>` : ""}</td>`;
+      r.codes.forEach((code) => {
+        const td = document.createElement("td");
+        if (r.codes.length === 1) td.colSpan = 2;
+        const input = moneyInput(state.amounts[code] ?? null, (v) => { state.amounts[code] = v; });
+        input.setAttribute("aria-label", `${r.he} ${code}`);
+        input.name = `amount_${code}`;
+        td.append(input);
+        td.insertAdjacentHTML("beforeend", ` <bdi class="code">${code}</bdi>`);
+        tr.append(td);
+      });
+      $("tbody", details).append(tr);
+    }
+    box.append(details);
+  });
+}
+
 function addEmployer(render = true) {
-  state.employers.push({ id: nextId++, docId: null, source_file: "", employer_name: "", employer_tax_file: "",
+  state.employers.push({ id: nextId++, docId: null, owner: "filer", source_file: "", employer_name: "", employer_tax_file: "",
                          tax_year: null, issuer_he: "", fields: {}, found: {}, warnings: [] });
   if (render) renderIncome();
 }
@@ -432,7 +530,7 @@ $("#checksForm").addEventListener("change", (e) => {
 // ---------- credit-point details ----------
 // Visible inputs: {key, type, min, max, label}
 function creditInputs() {
-  const { ages, children, rows } = state.meta.credits;
+  const { ages, children, rows, locality } = state.meta.credits;
   const married = isMarried();
   const out = [];
   for (const r of children)
@@ -445,18 +543,23 @@ function creditInputs() {
       if (i === 0 || married) out.push({ ...r, key, label: r.he + (i ? " (בן/בת הזוג)" : "") });
     });
   }
+  for (const r of locality) out.push({ ...r, key: r.keys[0], label: r.he });
   return out;
 }
 
 const activeCredits = () => Object.fromEntries(creditInputs().filter((i) => state.credits[i.key]).map((i) => [i.key, state.credits[i.key]]));
 
 function creditErrors() {
-  const { together, first_year, last_year } = state.meta.credits;
+  const { together, periods, first_year, last_year } = state.meta.credits;
   const values = activeCredits();
   const errors = [];
   for (const i of creditInputs()) {
     const v = values[i.key];
-    if (!v) continue;
+    if (!v || i.type === "text") continue;
+    if (i.type === "tax_date") {
+      if (Number(v.slice(0, 4)) !== state.year) errors.push(`${i.label}: התאריך צריך להיות בשנת ${state.year}`);
+      continue;
+    }
     const n = Number(i.type === "date" ? v.slice(0, 4) : v);
     const [min, max] = i.type === "number" ? [i.min, i.max] : [first_year, last_year];
     if (!Number.isInteger(n) || n < min || n > max) errors.push(`${i.label}: הערך צריך להיות בין ${min} ל-${max}`);
@@ -466,13 +569,15 @@ function creditErrors() {
     for (const prefix of ["", "spouse_"]) {
       const keys = group.map((k) => prefix + k);
       const empty = keys.filter((k) => !values[k]);
-      if (empty.length && empty.length < keys.length) errors.push(`חסר: ${empty.map((k) => labels[k]).join(", ")}`);
+      if (labels[keys[0]] && empty.length && empty.length < keys.length) errors.push(`חסר: ${empty.map((k) => labels[k]).join(", ")}`);
     }
+  for (const [from, to] of periods)
+    if (values[from] && values[to] && values[from] > values[to]) errors.push(`${labels[from]}: התאריך מאוחר מתאריך הסיום`);
   return errors;
 }
 
 function renderCredits() {
-  const { ages, children, rows, first_year, last_year } = state.meta.credits;
+  const { ages, children, rows, locality, first_year, last_year } = state.meta.credits;
   const visible = new Map(creditInputs().map((i) => [i.key, i]));
   const code = (c) => (c ? ` <bdi class="code">${c}</bdi>` : "");
   const hint = (r) => (r.hint ? `<small class="hint">${esc(r.hint)}</small>` : "");
@@ -480,6 +585,8 @@ function renderCredits() {
     const i = visible.get(key);
     if (!i) return "<td></td>";
     const attrs = i.type === "date" ? 'type="date"'
+      : i.type === "tax_date" ? `type="date" min="${state.year}-01-01" max="${state.year}-12-31"`
+      : i.type === "text" ? `type="text" maxlength="${i.max}"`
       : `type="number" step="1" min="${i.type === "year" ? first_year : i.min}" max="${i.type === "year" ? last_year : i.max}"`;
     return `<td><input ${attrs} name="${key}" aria-label="${esc(i.label)}" value="${esc(state.credits[key] || "")}">${code(codeText)}</td>`;
   };
@@ -490,6 +597,7 @@ function renderCredits() {
   $("#creditTable").innerHTML = `<thead><tr><th></th><th>${spouse ? "אני" : ""}</th>${spouse ? "<th>בן/בת הזוג</th>" : ""}</tr></thead><tbody>` +
     rows.filter((r) => visible.has(r.keys[0])).map((r) =>
       `<tr><td>${esc(r.he)}${hint(r)}</td>${r.keys.slice(0, spouse ? 2 : 1).map((k, i) => cell(k, r.codes?.[i])).join("")}</tr>`).join("") + "</tbody>";
+  $("#localityTable").innerHTML = `<tbody>${locality.map((r) => `<tr><td>${esc(r.he)}${hint(r)}</td>${cell(r.keys[0])}</tr>`).join("")}</tbody>`;
   renderCreditErrors();
 }
 
@@ -497,7 +605,76 @@ const renderCreditErrors = () => {
   $("#creditErrors").innerHTML = creditErrors().map((e) => `<li class="warn">${esc(e)}</li>`).join("");
 };
 
-for (const table of ["#childrenTable", "#creditTable"]) {
+// ---------- children by birth date ----------
+// Where a child is counted -> the form rows
+const CHILD_PLACES = [
+  { key: "both", he: "ילד משותף, בחזקת שנינו", rows: ["260", "262"], married: true },
+  { key: "mine", he: "בחזקתי", rows: ["260"], married: true },
+  { key: "spouse", he: "בחזקת בן/בת הזוג בלבד", rows: ["262"], married: true },
+  { key: "not_mine", he: "ילד שלי שאינו בחזקתי", rows: ["190"], married: true },
+  { key: "not_spouse", he: "ילד של בן/בת הזוג שאינו בחזקתם", rows: ["291"], married: true },
+  { key: "allowance", he: "בחזקתי, ואני מקבל/ת קצבת ילדים", rows: ["260"], married: false },
+  { key: "no_allowance", he: "אינו בחזקתי, או שאינני מקבל/ת קצבה", rows: ["190"], married: false },
+  { key: "single", he: "הורה יחיד: אין הורה שני רשום, או שנפטר", rows: ["260", "022"], married: false },
+  { key: "none", he: "לא לכלול" },
+];
+const placesNow = () => CHILD_PLACES.filter((p) => p.married === undefined || p.married === isMarried());
+const placeOf = (c) => placesNow().find((p) => p.key === c.place);
+const ageInYear = (c) => (/^\d{4}-/.test(c.birth_date) ? state.year - Number(c.birth_date.slice(0, 4)) : null);
+
+function ageKey(age) {
+  if (age === null || age < 0 || age > 18) return null;
+  if (age === 0) return "born";
+  return state.meta.credits.ages.map((a) => a.key).find((k) => {
+    const [from, to = from] = k.split("_").map(Number);
+    return age >= from && age <= to;
+  });
+}
+
+let childrenUsed = false;   // the list has filled the table before, so it also clears it
+function syncChildren() {
+  const placed = state.children.filter((c) => placeOf(c) && ageKey(ageInYear(c)));
+  if (!placed.length && !childrenUsed) return;
+  childrenUsed = placed.length > 0;
+  for (const key of Object.keys(state.credits)) if (key.startsWith("children_")) delete state.credits[key];
+  for (const c of placed)
+    for (const row of placeOf(c).rows) {
+      const key = `children_${row}_${ageKey(ageInYear(c))}`;
+      state.credits[key] = String(Number(state.credits[key] || 0) + 1);
+    }
+}
+
+const unplacedChildren = () => state.children.filter((c) => ageKey(ageInYear(c)) && !placeOf(c)).length;
+
+function renderChildren() {
+  const box = $("#childList");
+  box.innerHTML = "";
+  for (const c of state.children) {
+    const age = ageInYear(c);
+    const note = age === null ? "" : age < 0 ? `נולד/ה אחרי ${state.year}, לא נספר/ת` : age > 18 ? `מעל גיל 18 בשנת ${state.year}, לא נספר/ת`
+      : age === 0 ? `נולד/ה בשנת ${state.year}` : `מלאו ${age} בשנת ${state.year}`;
+    const row = document.createElement("div");
+    row.className = "child-row";
+    row.innerHTML = `<input type="date" aria-label="תאריך לידה של ילד" value="${esc(c.birth_date)}">
+      <select aria-label="איפה הילד נספר"><option value="">איפה הילד נספר?</option>${placesNow().map((p) => `<option value="${p.key}">${esc(p.he)}</option>`).join("")}</select>
+      <span class="muted small">${note}</span>
+      ${state.children.length > 1 && placeOf(c) ? '<button type="button" class="btn" data-all>כך לכולם</button>' : ""}
+      <button type="button" class="icon-btn" title="הסרה" data-del>✕</button>`;
+    const [date, select] = [$("input", row), $("select", row)];
+    select.value = placeOf(c)?.key || "";
+    select.disabled = !ageKey(age);
+    const update = () => { syncChildren(); renderChildren(); renderCredits(); };
+    date.onchange = () => { c.birth_date = date.value; update(); };
+    select.onchange = () => { c.place = select.value; update(); };
+    $("[data-del]", row).onclick = () => { state.children = state.children.filter((x) => x !== c); update(); };
+    const all = $("[data-all]", row);
+    if (all) all.onclick = () => { for (const x of state.children) x.place = c.place; update(); };
+    box.append(row);
+  }
+}
+$("#addChild").onclick = () => { state.children.push({ id: nextId++, docId: null, birth_date: "", place: "" }); renderChildren(); };
+
+for (const table of ["#childrenTable", "#creditTable", "#localityTable"]) {
   $(table).addEventListener("input", (e) => { state.credits[e.target.name] = e.target.value.trim(); });
   $(table).addEventListener("change", renderCreditErrors);
 }
@@ -512,13 +689,14 @@ function payload() {
   return {
     year: state.year,
     employers: state.employers.map((e) => ({
-      source_file: e.source_file, employer_name: e.employer_name, employer_tax_file: e.employer_tax_file,
+      source_file: e.source_file, owner: e.owner, employer_name: e.employer_name, employer_tax_file: e.employer_tax_file,
       tax_year: e.tax_year, fields: Object.fromEntries(Object.entries(e.fields).filter(([, v]) => v !== null && v !== undefined)),
     })),
     receipts: state.receipts.filter((r) => r.amount).map((r) => ({ source_file: r.source_file, amount: r.amount, date: r.date, include: r.include })),
     extra_points: state.extraPoints || 0,
     checks: activeChecks(),
     credits: activeCredits(),
+    amounts: Object.fromEntries(amountRows().flatMap((r) => r.codes).filter((c) => state.amounts[c]).map((c) => [c, state.amounts[c]])),
     personal,
   };
 }
@@ -561,6 +739,10 @@ function renderResult() {
     box.className = "result none";
     box.innerHTML = `<div class="sub">לפי החישוב אין החזר ואין חוב</div>`;
   }
+  if (state.employers.some((x) => inYear(x) && x.owner === "spouse"))
+    box.insertAdjacentHTML("beforeend", `<div class="sub">ההערכה כוללת רק את ההכנסה שלך. לחישוב של שני בני הזוג יש להשתמש בסימולטור הרשמי.</div>`);
+  if (Object.keys(payload().amounts).length)
+    box.insertAdjacentHTML("beforeend", `<div class="sub">הסכומים הנוספים שהוזנו לא נכללים בהערכה הזו.</div>`);
   const num = (n) => new Intl.NumberFormat("he-IL").format(n);
   const rows = e.brackets.map((b) => `<tr><td>${b.rate}% על ההכנסה שבין ${num(b.from)} ל-${num(b.to)} ₪</td><td class="amount">${fmt(b.tax)}</td></tr>`).join("");
   $("#breakdown").innerHTML = `${rows}
@@ -589,6 +771,9 @@ function renderMissing() {
     if (sid && !validIsraeliId(sid)) missing.push("מספר זהות תקין של בן/בת הזוג");
   }
   if (!incomeTotals().income) missing.push("הכנסה ממשכורת");
+  const spouseData = state.employers.some((e) => inYear(e) && e.owner === "spouse" && Object.values(e.fields).some(Boolean)) || spouseAmounts().length;
+  if (spouseData && !isMarried()) missing.push("הוזנו סכומים של בן/בת הזוג, אבל המצב המשפחתי אינו נשוי/אה");
+  if (unplacedChildren()) missing.push('בחירה איפה כל ילד נספר, בשלב "פרטים אישיים"');
   const scope = activeChecks().some((k) => k === "income_both" || k === "income_own");
   $("#missing").innerHTML = (missing.length ? `<li class="warn">חסרים פרטים: ${missing.join(", ")}</li>` : "") +
     (scope ? "" : `<li>לא סומן על הכנסות של מי הדו"ח. אפשר לסמן בשלב "פרטים אישיים", תחת "סימונים בטופס".</li>`);
@@ -609,6 +794,8 @@ for (const idInput of $$("[name=id_number], [name=spouse_id_number]")) {
 }
 $("#personalForm").elements.marital_status.addEventListener("change", () => {
   $("#spouseSection").hidden = !isMarried();
+  syncChildren();
+  renderChildren();
   syncChecks();
 });
 for (const f of ["#personalForm", "#spouseForm"])
@@ -633,6 +820,8 @@ $("#generate").addEventListener("click", async () => {
       official_adapted: `הטופס מולא על גבי הטופס הרשמי, עם עדכון השנה ל-${state.year}. יש לעבור עליו, לבדוק את הסימונים ולחתום לפני ההגשה.`,
       summary: "עדיין אין תבנית של הטופס הרשמי, ולכן הופק דף ריכוז נתונים לפי קודים.",
     }[mode] || "";
+    const lost = res.headers.get("X-Missing-Codes");
+    if (lost) $("#genNote").textContent += ` שימו לב: לקודים האלה לא נמצאה משבצת בטופס, ויש להוסיף אותם ביד: ${lost}.`;
     toast("הקובץ ירד למחשב");
   } catch (err) {
     console.error(err);

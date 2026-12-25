@@ -25,7 +25,7 @@
   <section class="step" data-step="1" data-title="מסמכים">
     <div class="card">
       <h2>העלאת מסמכים</h2>
-      <p class="muted">טופסי 106 מכל המעסיקים וקבלות על תרומות. אפשר להעלות כמה קבצים יחד, בפורמט PDF או תמונה.</p>
+      <p class="muted">טופסי 106 מכל המעסיקים, קבלות על תרומות וספח תעודת זהות. אפשר להעלות כמה קבצים יחד, בפורמט PDF או תמונה. מהספח ימולאו הפרטים האישיים, פרטי בן/בת הזוג והילדים, ואפשר לתקן הכול.</p>
       <label class="dropzone" id="dropzone">
         <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png" hidden>
         <span class="dz-icon">⬆</span>
@@ -54,6 +54,11 @@
       <div id="employers"></div>
       <button class="btn ghost" id="addEmployer">+ הוספת מעסיק ידנית</button>
     </div>
+    <div class="card">
+      <h2>סכומים נוספים</h2>
+      <p class="muted">רק אם יש כאלה. סכומים שכבר נכללו בטופסי 106 למעלה לא רושמים שוב. הסכומים ייכתבו בטופס ויישלחו לסימולטור אם פותחים אותו, אבל לא נכללים בהערכה הפשוטה שבסיכום.</p>
+      <div id="amounts"></div>
+    </div>
     <div class="totals" id="incomeTotals"></div>
     <div class="actions"><button class="btn" data-prev>חזרה</button><button class="btn primary" data-next>המשך</button></div>
   </section>
@@ -81,6 +86,7 @@
       <form class="grid" id="personalForm" autocomplete="off" novalidate>
         <label><span>שם פרטי <span class="req">*</span></span><input name="first_name" required placeholder="לדוגמה: ישראל"></label>
         <label><span>שם משפחה <span class="req">*</span></span><input name="last_name" required placeholder="לדוגמה: ישראלי"></label>
+        <label><span>שם האב</span><input name="father_name" placeholder="שם האב"></label>
         <label><span>מספר תעודת זהות <span class="req">*</span></span><input name="id_number" required inputmode="numeric" maxlength="9" dir="ltr" placeholder="9 ספרות"><small class="err"></small></label>
         <label><span>תאריך לידה <span class="req">*</span></span><input name="birth_date" type="date" required></label>
         <label><span>מין <span class="req">*</span></span>
@@ -96,11 +102,17 @@
           </select>
           <small class="hint">המצב ב-31 בדצמבר של שנת המס, לא המצב היום.</small>
         </label>
-        <label><span>טלפון</span><input name="phone" inputmode="tel" dir="ltr" placeholder="050-0000000"></label>
+        <label><span>טלפון נייד</span><input name="phone" inputmode="tel" dir="ltr" placeholder="050-0000000"></label>
         <label><span>דואר אלקטרוני</span><input name="email" type="email" dir="ltr" placeholder="name@example.com"></label>
-        <label class="wide"><span>רחוב ומספר בית</span><input name="address" placeholder="לדוגמה: הרצל 10"></label>
+        <label><span>טלפון נוסף או פקס</span><input name="phone_other" inputmode="tel" dir="ltr" placeholder="02-0000000"></label>
+        <label class="wide"><span>רחוב ומספר בית (למשלוח דואר)</span><input name="address" placeholder="לדוגמה: הרצל 10"></label>
         <label><span>יישוב</span><input name="city" placeholder="לדוגמה: ירושלים"></label>
         <label><span>מיקוד</span><input name="zip_code" inputmode="numeric" maxlength="7" dir="ltr" placeholder="7 ספרות"></label>
+        <label class="wide"><span>כתובת מגורים, רק אם היא שונה</span><input name="home_address" placeholder="רחוב, מספר בית ויישוב"></label>
+        <label><span>מיקוד מגורים</span><input name="home_zip_code" inputmode="numeric" maxlength="7" dir="ltr" placeholder="7 ספרות"></label>
+        <label><span>העיסוק העיקרי</span><input name="occupation" placeholder="לדוגמה: מורה"></label>
+        <label><span>כתובת המעסיק העיקרי</span><input name="employer_address" placeholder="רחוב, מספר ויישוב"></label>
+        <label><span>טלפון בעבודה</span><input name="work_phone" inputmode="tel" dir="ltr" placeholder="02-0000000"></label>
       </form>
       <div id="spouseSection" hidden>
         <h3>פרטי בן/בת הזוג</h3>
@@ -108,6 +120,7 @@
         <form class="grid" id="spouseForm" autocomplete="off" novalidate>
           <label><span>שם פרטי</span><input name="spouse_first_name" placeholder="שם פרטי"></label>
           <label><span>שם משפחה</span><input name="spouse_last_name" placeholder="שם משפחה"></label>
+          <label><span>שם האב</span><input name="spouse_father_name" placeholder="שם האב"></label>
           <label><span>מספר תעודת זהות</span><input name="spouse_id_number" inputmode="numeric" maxlength="9" dir="ltr" placeholder="9 ספרות"><small class="err"></small></label>
           <label><span>תאריך לידה <span class="req">*</span></span><input name="spouse_birth_date" type="date"></label>
           <label><span>מין <span class="req">*</span></span>
@@ -116,11 +129,14 @@
               <option>זכר</option><option>נקבה</option>
             </select>
           </label>
+          <label><span>העיסוק העיקרי</span><input name="spouse_occupation" placeholder="לדוגמה: מורה"></label>
+          <label><span>כתובת המעסיק העיקרי</span><input name="spouse_employer_address" placeholder="רחוב, מספר ויישוב"></label>
+          <label><span>טלפון בעבודה</span><input name="spouse_work_phone" inputmode="tel" dir="ltr" placeholder="02-0000000"></label>
         </form>
       </div>
       <h3>חשבון בנק לקבלת ההחזר</h3>
       <form class="grid" id="bankForm" autocomplete="off">
-        <label><span>בנק</span><input name="bank_name" placeholder="שם הבנק או מספרו"></label>
+        <label><span>מספר הבנק</span><input name="bank_name" inputmode="numeric" dir="ltr" maxlength="2" placeholder="לדוגמה: 12"></label>
         <label><span>סניף</span><input name="bank_branch" inputmode="numeric" dir="ltr" placeholder="3 ספרות"></label>
         <label><span>מספר חשבון</span><input name="bank_account" inputmode="numeric" dir="ltr" placeholder="מספר החשבון"></label>
       </form>
@@ -133,10 +149,16 @@
     <div class="card">
       <h2>פרטים לנקודות זיכוי</h2>
       <p class="muted">ממלאים רק מה שרלוונטי. הפרטים ייכתבו בטופס 135.</p>
+      <h3>הילדים שלי</h3>
+      <p class="muted small">רושמים תאריך לידה ובוחרים איפה כל ילד נספר, והטבלה שמתחת תתמלא לפי הגיל בשנת המס. מספח תעודת זהות התאריכים נקראים לבד, אבל לא כתוב בו מי מחזיק בילד ומי מקבל קצבה, ולכן את זה צריך לבחור.</p>
+      <div id="childList"></div>
+      <button type="button" class="btn ghost" id="addChild">+ הוספת ילד</button>
       <h3>מספר ילדים לפי הגיל שמלא להם בשנת המס</h3>
       <table class="table credits" id="childrenTable"></table>
       <h3>עלייה, שירות, לימודים וילדים נטולי יכולת</h3>
       <table class="table credits" id="creditTable"></table>
+      <h3>יישוב מזכה במס</h3>
+      <table class="table credits" id="localityTable"></table>
       <ul class="notes" id="creditErrors"></ul>
       <p class="muted small">הסימונים והפרטים כאן לא משנים את ההערכה בשלב הבא. שם מזינים את מספר נקודות הזיכוי בנפרד. לסימולטור של רשות המסים, אם פותחים אותו, נשלחים הפרטים שמשפיעים על החישוב.</p>
     </div>
@@ -156,14 +178,14 @@
         <summary>פירוט החישוב</summary>
         <table class="table compact" id="breakdown"></table>
       </details>
-      <p class="muted small">ההערכה פשוטה: היא לא כוללת זיכויים על פנסיה וביטוח חיים, הכנסות מהון ועוד, ולכן ייתכן שההחזר בפועל גבוה יותר. לבדיקה מלאה כדאי להשוות לסימולטור של רשות המסים.</p>
+      <p class="muted small">ההערכה פשוטה: היא לא כוללת זיכויים על פנסיה וביטוח חיים, הכנסות מהון, יישוב מזכה ועוד, ולכן ייתכן שההחזר בפועל גבוה יותר. לבדיקה מלאה כדאי להשוות לסימולטור של רשות המסים.</p>
     </div>
     <div class="card">
       <h2>בדיקה בסימולטור של רשות המסים</h2>
       <p class="muted">ייפתח חלון דפדפן עם הסימולטור הרשמי, והסכומים לפי הקודים ימולאו בו אוטומטית. לסימולטור נשלחים הסכומים, המצב המשפחתי, המין, שנת וחודש הלידה והפרטים לנקודות זיכוי: ילדים, הורות ומזונות, שירות ונכות. לא נשלחים שמות, מספרי זהות, כתובת, טלפון, מייל או חשבון בנק.</p>
       <ol class="muted small steps-list">
         <li>בדקו שהסכומים שמולאו נכונים.</li>
-        <li>השלימו בסימולטור עלייה, חזרה לארץ ולימודים, אם הם נוגעים אליכם. האתר מחשב אותם באשף משלו.</li>
+        <li>השלימו בסימולטור יישוב מזכה, עלייה, חזרה לארץ ולימודים, אם הם נוגעים אליכם. האתר מחשב אותם באשף משלו.</li>
         <li>לחצו בסימולטור על "חישוב" כדי לראות את התוצאה הרשמית.</li>
       </ol>
       <button class="btn" id="openSimulator">פתיחת הסימולטור הרשמי</button>

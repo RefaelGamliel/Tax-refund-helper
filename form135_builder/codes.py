@@ -3,8 +3,8 @@
 # Form 106 prints the matching Form 135 code next to each relevant amount, so
 # the generic parser searches for these codes.
 #
-# Code pairs are "registered spouse / other spouse" (the second is used when
-# the filer is the non-registered spouse). Only the first column is used for now.
+# Code pairs are "registered spouse / other spouse": the filer's employers use the
+# first, the spouse's the second.
 # !!! Verify against the official Form 135 instructions of each tax year. !!!
 
 FIELDS_106 = {

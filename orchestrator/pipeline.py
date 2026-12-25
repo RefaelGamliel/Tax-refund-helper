@@ -5,6 +5,7 @@ from typing import Any
 
 from form135_builder.donation_parser import parse_donation
 from form135_builder.form_106_parser import parse_form_106
+from form135_builder.id_appendix_parser import parse_id_appendix
 from text_extractor import OCRUnavailableError, PDFPasswordRequired, extract_text_from_file
 
 from . import document_classifier as dc
@@ -23,6 +24,7 @@ class ProcessedDocument:
 PARSERS = {
     dc.FORM_106: parse_form_106,
     dc.DONATION_RECEIPT: parse_donation,
+    dc.ID_APPENDIX: parse_id_appendix,
 }
 
 
@@ -34,8 +36,6 @@ def process_pages(pages, source_file, forced_type=None) -> ProcessedDocument:
         doc.parsed = parser(pages, source_file)
     elif doc_type == dc.PAYSLIP:
         doc.error = "תמיכה בתלושי שכר עדיין בפיתוח"
-    elif doc_type == dc.ID_APPENDIX:
-        doc.error = "חילוץ פרטים מספח ת.ז. עדיין בפיתוח"
     elif doc_type == dc.UNKNOWN:
         text = "".join(p.get("full_text") or "" for p in pages).strip()
         if not text:
