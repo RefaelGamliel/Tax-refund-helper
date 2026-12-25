@@ -20,5 +20,5 @@ FIELDS_106 = {
 # code string -> internal key
 CODE_TO_KEY = {c: key for key, spec in FIELDS_106.items() for c in spec["codes"]}
 
-# Form 135 code that receives the donations total from receipts (section 46)
-DONATIONS_135_CODE = "037"
+# Form 135 codes (filer, spouse) that receive the donations total from receipts (section 46)
+DONATIONS_135_CODES = ("037", "237")

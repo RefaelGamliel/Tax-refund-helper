@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.synthetic_docs import make_donation_receipt, make_form_106
@@ -48,3 +49,62 @@ def test_simulator_reports_missing_playwright(monkeypatch):
     body = {"year": 2024, "employers": [{"fields": {"taxable_income": 100000, "tax_withheld": 9000}}]}
     r = client.post("/api/simulator", json=body).json()
     assert r["error"] == "playwright_missing" and r["python"]
+
+
+@pytest.mark.parametrize("id_line, hint", [
+    ("מספר זהות: 000000026", "000000026"),
+    ("מספר זהות: 0-0000002-6", None),            # an unusual grouping is not guessed
+    ("מספר זהות: 00000002-6", "000000026"),
+    ("מספר עובד 00000002", "00000002"),            # no check digit, and no label we know
+    ("מספר זהות: 0 0 0 0 0 0 0 2 6", "000000026"),
+])
+def test_form_106_offers_the_holders_id_digits(tmp_path, id_line, hint):
+    path = make_form_106(str(tmp_path / "106.pdf"), id_line=id_line)
+    with open(path, "rb") as f:
+        emp = client.post("/api/documents", files=[("files", ("106.pdf", f, "application/pdf"))]).json()[0]["employer"]
+    assert emp["id_hints"] == ([hint] if hint else [])       # never the employer's tax file
+    assert emp["fields"]["taxable_income"]["value"] == 185432
+
+
+def test_simulator_gets_each_spouses_income_in_its_own_code(monkeypatch):
+    import webapp.server as srv
+    from simulator import official
+    sent = []
+    monkeypatch.setattr(srv, "_playwright_available", lambda: True)
+    monkeypatch.setattr(official, "start_in_background", lambda *a: sent.append(a) or True)
+    body = {"year": 2020, "personal": {"marital_status": "נשוי/אה"}, "employers": [
+        {"owner": "filer", "tax_year": 2020, "fields": {"taxable_income": 150000, "tax_withheld": 12000}},
+        {"owner": "spouse", "tax_year": 2020, "fields": {"taxable_income": 80000, "tax_withheld": 3000}}]}
+    assert client.post("/api/simulator", json=body).json()["started"]
+    codes = sent[0][1]
+    assert (codes["158"], codes["172"], codes["042"]) == (150000, 80000, 15000)
+
+
+def test_receipt_offers_the_text_that_names_the_donor(tmp_path):
+    path = make_donation_receipt(str(tmp_path / "r.pdf"), donor="התקבל מאת: ישראל ושרה ישראלי ת.ז. 000000026")
+    with open(path, "rb") as f:
+        r = client.post("/api/documents", files=[("files", ("r.pdf", f, "application/pdf"))]).json()[0]["receipt"]
+    assert any("ישראל ושרה ישראלי" in line for line in r["name_lines"])
+    assert r["id_hints"] == ["000000026"]        # not the institution's number
+
+
+def test_each_spouses_receipts_go_to_their_own_code(monkeypatch):
+    import webapp.server as srv
+    from simulator import official
+    sent = []
+    monkeypatch.setattr(srv, "_playwright_available", lambda: True)
+    monkeypatch.setattr(official, "start_in_background", lambda *a: sent.append(a) or True)
+    body = {"year": 2020, "personal": {"marital_status": "נשוי/אה"},
+            "employers": [{"tax_year": 2020, "fields": {"taxable_income": 150000, "donations_106": 100}}],
+            "receipts": [{"owner": "filer", "amount": 500, "date": "01/02/2020"},
+                         {"owner": "spouse", "amount": 900, "date": "01/03/2020"},
+                         {"owner": "spouse", "amount": 70, "date": "01/03/2019"}]}
+    client.post("/api/simulator", json=body)
+    assert (sent[0][1]["037"], sent[0][1]["237"]) == (600, 900)
+    d = client.post("/api/estimate", json=body).json()["donations"]
+    assert (d["total"], d["spouse_total"], d["credit"], len(d["excluded"])) == (500, 900, 210, 1)
+    pdf = client.post("/api/form135", json=body)
+    assert pdf.status_code == 200 and not {"037", "237"} & set(pdf.headers["x-missing-codes"].split(", "))
+    body["personal"]["marital_status"] = "רווק/ה"
+    client.post("/api/simulator", json=body)
+    assert "237" not in sent[1][1]

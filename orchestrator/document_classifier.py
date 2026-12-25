@@ -27,7 +27,8 @@ def scores(text) -> dict:
                                 r"הכנסה חייבת|משכורת"]),
         DONATION_RECEIPT: 1.5 * _score(text, [r"סעיף\s*46|לסעיף\s*46", r"תרומה|תרומת|תרומות",
                                               r"קבלה", r"עמותה|מוסד ציבורי"]),
-        PAYSLIP: _score(text, [r"תלוש", r"שכר יסוד|משכורת בסיס", r"נטו לתשלום|שכר נטו",
+        # weighted: payslips also mention deductions, salary and the tax year
+        PAYSLIP: 1.5 * _score(text, [r"תלוש", r"שכר יסוד|משכורת בסיס", r"נטו לתשלום|שכר נטו",
                                r"ימי עבודה|שעות"]),
         ID_APPENDIX: _score(text, [r"ספח", r"תעודת זהות", r"מרשם האוכלוסין", r"ילדים|ילד",
                                    r"מצב אישי", r"שם האם|לאום"]),

@@ -5,6 +5,8 @@ import re
 
 _HEB = re.compile(r"[֐-׿]")
 _FINALS = "ךםןףץ"
+# Decides when a short document has no final letters to go by
+_COMMON = {"שכר", "תלוש", "משכורת", "קבלה", "תרומה", "עמותה", "תאריך", "מספר", "זהות", "הכנסה", "טופס", "שנת", "ספח"}
 _NON_FINAL_OF = {"ך": "כ", "ם": "מ", "ן": "נ", "ף": "פ", "ץ": "צ"}
 
 
@@ -26,6 +28,8 @@ def looks_reversed(words) -> bool:
         return False
     starts = sum(1 for w in heb if w[0] in _FINALS)
     ends = sum(1 for w in heb if w[-1] in _FINALS)
+    if starts == ends:
+        return sum(w[::-1] in _COMMON for w in heb) > sum(w in _COMMON for w in heb)
     return starts > ends
 
 

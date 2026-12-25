@@ -6,6 +6,7 @@ from decimal import Decimal
 from orchestrator.base_parser import BaseParser
 
 from .amounts import is_id_like, parse_amount
+from .form_106_parser import GenericForm106Parser
 from .models import DonationReceipt
 
 DATE_RE = re.compile(r"\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2}|\d{2})\b")
@@ -38,6 +39,11 @@ class DonationParser(BaseParser):
             m = re.search(r"\b(58\d{7})\b", text)  # amutot numbers usually start with 58
             if m:
                 r.institution_number = m.group(1)
+
+        # Receipts have no common layout, so the page looks for the couple's names in every line
+        lines = (re.sub(r"[\d\u200e\u200f\u202a-\u202e]+", " ", line).strip() for line in text.splitlines())
+        r.name_lines = list(dict.fromkeys(line for line in lines if re.search(r"[^\W_]{2,}\W+[^\W_]{2,}", line)))
+        r.id_hints = GenericForm106Parser.extract_id_hints(pages, r.institution_number)
 
         if r.amount is None:
             r.warnings.append("לא זוהה סכום התרומה — יש להזין ידנית")

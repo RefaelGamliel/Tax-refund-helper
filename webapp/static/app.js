@@ -18,6 +18,8 @@ const state = {
   credits: {},         // credit-point numbers and dates, by key
   amounts: {},         // extra Form 135 amounts, by code
   children: [],        // {id, docId, birth_date, place}
+  otherExtraPoints: null,   // the extra points typed for the other spouse, kept while the couple is swapped
+  autoId: "",          // filer ID copied from a 106: a guess until the user or an appendix confirms it
   calc: null,
 };
 let nextId = 1;
@@ -91,6 +93,8 @@ function go(n) {
   state.step = Math.max(1, Math.min(5, n));
   $$(".step").forEach((s) => (s.hidden = Number(s.dataset.step) !== state.step));
   renderStepper();
+  renderCouple();
+  if (state.step === 1) renderDocs();
   if (state.step === 2) renderIncome();
   if (state.step === 3) renderDonations();
   if (state.step === 4) { renderChildren(); renderCredits(); }
@@ -122,7 +126,7 @@ async function upload(files) {
 async function sendDoc(doc, opts = {}) {
   state.employers = state.employers.filter((e) => e.docId !== doc.id);
   state.receipts = state.receipts.filter((r) => r.docId !== doc.id);
-  Object.assign(doc, { status: "loading", error: "", error_code: "", warnings: [], summary: "" });
+  Object.assign(doc, { status: "loading", doc_type: "", error: "", error_code: "", warnings: [], summary: "" });
   renderDocs();
   const body = new FormData();
   body.append("files", doc.file);
@@ -134,7 +138,7 @@ async function sendDoc(doc, opts = {}) {
     const [item] = await res.json();
     const badges = { password_required: "מוגן בסיסמה", wrong_password: "מוגן בסיסמה",
                      ocr_unavailable: "קובץ סרוק", unreadable: "לא נקרא" };
-    Object.assign(doc, { status: "done", doc_type_he: badges[item.error_code] || item.doc_type_he,
+    Object.assign(doc, { status: "done", doc_type: item.doc_type, doc_type_he: badges[item.error_code] || item.doc_type_he,
                          error: item.error, error_code: item.error_code, warnings: [] });
     if (opts.password && !item.error_code?.includes("password")) doc.password = opts.password;
     if (item.employer) {
@@ -142,7 +146,7 @@ async function sendDoc(doc, opts = {}) {
       const fields = {};
       const found = {};
       for (const [k, v] of Object.entries(e.fields)) { fields[k] = v.value; found[k] = v.value; }
-      state.employers.push({ id: nextId++, docId: doc.id, owner: "filer", ...e, fields, found });
+      state.employers.push({ id: nextId++, docId: doc.id, owner: "", ...e, fields, found });
       doc.warnings = e.warnings;
       doc.summary = `${e.employer_name || "מעסיק"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
       if (!Object.keys(e.fields).length) {
@@ -151,7 +155,7 @@ async function sendDoc(doc, opts = {}) {
       prefillId(e.employee_id);
     } else if (item.receipt) {
       const r = item.receipt;
-      state.receipts.push({ id: nextId++, docId: doc.id, ...r, include: true });
+      state.receipts.push({ id: nextId++, docId: doc.id, ...r, owner: "", include: true });
       doc.warnings = r.warnings;
       doc.summary = r.amount ? `סכום ${fmt(r.amount)}${r.date ? " · " + r.date : ""}` : "";
     } else if (item.id_appendix) {
@@ -176,8 +180,9 @@ function docActions(d) {
     const go = () => inp.value && sendDoc(d, { password: inp.value });
     btn.onclick = go;
     inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
-  } else if (d.error_code === "unknown_type" || d.error_code === "unreadable") {
+  } else if (d.error_code === "unknown_type" || d.error_code === "unreadable" || d.doc_type === "payslip") {
     box.innerHTML = `<span class="small muted">זה בעצם:</span>
+                     ${d.doc_type === "payslip" ? "" : '<button class="btn" data-t="payslip">תלוש שכר</button>'}
                      <button class="btn" data-t="form_106">טופס 106</button>
                      <button class="btn" data-t="donation_receipt">קבלה על תרומה</button>
                      <button class="btn" data-t="id_appendix">ספח ת"ז</button>`;
@@ -192,7 +197,104 @@ function docActions(d) {
 
 function prefillId(id) {
   const input = $("#personalForm [name=id_number]");
-  if (id && !input.value) input.value = id;
+  if (id && !input.value) input.value = state.autoId = id;
+}
+
+// ---------- whose Form 106 is it ----------
+const idValue = (sel) => { const v = $(sel).value.trim(); return validIsraeliId(v) ? v.padStart(9, "0") : ""; };
+const filerId = () => idValue("#personalForm [name=id_number]");
+const filerIdIsGuess = () => state.autoId !== "" && filerId() === state.autoId;
+// Some forms print 8 digits only: no leading digit, or no check digit
+const sameId = (printed, id) => id !== "" && (printed.padStart(9, "0") === id || (printed.length === 8 && (id.startsWith(printed) || id.endsWith(printed))));
+
+// Nobody to confuse the filer with, once the marital status says so
+const ownerByStatus = () => ($("#personalForm").elements.marital_status.value && !isMarried() ? { owner: "filer", by: "single" } : { owner: "", by: "" });
+
+// {owner: "filer" | "spouse" | "" (unknown), by: "user" | "id" | "single" | ""}
+function ownerOf(emp) {
+  if (emp.owner) return { owner: emp.owner, by: "user" };
+  // an ID that came from a 106 says nothing about which spouse is the filer
+  const ids = { filer: filerIdIsGuess() ? "" : filerId(), spouse: idValue("#spouseForm [name=spouse_id_number]") };
+  for (const printed of [emp.employee_id ? [emp.employee_id] : [], emp.id_hints || []]) {
+    const match = Object.keys(ids).filter((who) => printed.some((p) => sameId(p, ids[who])));
+    if (match.length === 1) return { owner: match[0], by: "id" };
+  }
+  return ownerByStatus();
+}
+
+// ---------- whose donation receipt is it ----------
+const nameTokens = (s) => String(s || "").replace(/['"׳״`]/g, "").split(/[^\p{L}]+/u).filter(Boolean);
+const FILLERS = ["ו", "מר", "גב", "גברת"];
+
+// A first name next to its last name, with only the other spouse's names in between:
+// "ישראל ושרה ישראלי" names both. A last name alone names nobody.
+function namedIn(lines, person, others) {
+  const is = (word, names) => names.includes(word) || (/^[ולמ]/.test(word) && word.length > 2 && names.includes(word.slice(1)));
+  const between = [...FILLERS, ...others.first, ...others.last, ...person.first];
+  return lines.some((line) => {
+    const words = nameTokens(line);
+    return words.some((word, i) => is(word, person.first) && [1, -1].some((step) => {
+      let j = i + step;
+      while (words[j] && !is(words[j], person.last) && is(words[j], between)) j += step;
+      return words[j] !== undefined && is(words[j], person.last);
+    }));
+  });
+}
+
+// Which of the couple the receipt names
+function receiptNames(r) {
+  const [mine, theirs] = [$("#personalForm").elements, $("#spouseForm").elements];
+  const person = (first, last) => ({ first: nameTokens(first).filter((t) => t.length > 1), last: nameTokens(last).filter((t) => t.length > 1) });
+  const filer = person(mine.first_name.value, mine.last_name.value);
+  const spouse = person(theirs.spouse_first_name.value, theirs.spouse_last_name.value || mine.last_name.value);
+  const lines = r.name_lines || [];
+  const has = (id) => (r.id_hints || []).some((p) => sameId(p, id));
+  const isFiler = namedIn(lines, filer, spouse) || (!filerIdIsGuess() && has(filerId()));
+  const isSpouse = namedIn(lines, spouse, filer) || has(idValue("#spouseForm [name=spouse_id_number]"));
+  return { filer: isFiler, spouse: isSpouse };
+}
+
+// A receipt that names only one of them is theirs. The user chooses when it names both, or when no name was found.
+// by: "user" | "both" | "name" | "single" | ""
+function receiptOwner(r) {
+  const named = receiptNames(r);
+  if (named.filer !== named.spouse) return { owner: named.filer ? "filer" : "spouse", by: "name" };
+  if (r.owner) return { owner: r.owner, by: "user" };
+  if (named.filer) return { owner: "filer", by: "both" };
+  return ownerByStatus();
+}
+
+function receiptCounts(r) {
+  const year = String(r.date || "").split(/[./-]/)[2];
+  return r.include && r.amount > 0 && (!year || Number(year.length === 2 ? `20${year}` : year) === state.year);
+}
+const unownedReceipts = () => state.receipts.filter((r) => receiptCounts(r) && !receiptOwner(r).owner);
+
+function chooseOwner(emp, owner) {
+  emp.owner = owner;
+  if (!owner || !emp.employee_id) return;
+  const mine = $("#personalForm [name=id_number]");
+  const theirs = $("#spouseForm [name=spouse_id_number]");
+  if (owner === "filer") {
+    if (!mine.value || filerIdIsGuess()) { mine.value = emp.employee_id; state.autoId = ""; }
+  } else {
+    if (filerIdIsGuess() && state.autoId === emp.employee_id) mine.value = state.autoId = "";
+    if (!theirs.value) theirs.value = emp.employee_id;
+  }
+}
+
+const hasAmounts = (e) => Object.values(e.fields).some(Boolean);
+const unownedEmployers = () => state.employers.filter((e) => inYear(e) && hasAmounts(e) && !ownerOf(e).owner);
+
+// What stops the amounts from reaching the right spouse's column
+function ownerErrors() {
+  const errors = unownedEmployers().map((e) =>
+    `בשלב "הכנסות" צריך לבחור של מי ${e.source_file ? `הטופס ${e.source_file}` : `המעסיק ${e.employer_name || "שהוזן ידנית"}`}`);
+  errors.push(...unownedReceipts().map((r) => `בשלב "תרומות" צריך לבחור על שם מי הקבלה ${r.source_file || "שהוזנה ידנית"}`));
+  const spouse = state.employers.some((e) => inYear(e) && hasAmounts(e) && ownerOf(e).owner === "spouse") || spouseAmounts().length
+    || state.receipts.some((r) => receiptCounts(r) && receiptOwner(r).owner === "spouse");
+  if (spouse && !isMarried()) errors.push("הוזנו סכומים של בן/בת הזוג, אבל המצב המשפחתי אינו נשוי/אה");
+  return errors;
 }
 
 // Fill empty fields only: what the user typed always wins
@@ -209,9 +311,12 @@ function applyAppendix(doc, a) {
   const form = $("#personalForm");
   const spouseForm = $("#spouseForm");
   const id = a.personal.id_number;
+  const replaced = id && filerIdIsGuess() && id !== state.autoId;
+  if (id && filerIdIsGuess()) form.elements.id_number.value = state.autoId = "";
   const mine = form.elements.id_number.value.trim().padStart(9, "0");
   const known = form.elements.id_number.value.trim() !== "";
   doc.warnings = [...a.warnings];
+  if (replaced) doc.warnings.push("מי שהספח על שמו נרשם כמגיש הבקשה (בן הזוג הרשום). אם זה בן/בת הזוג, לחצו על \"החלפה ביניכם\" בראש הדף.");
   let filled;
   if (id && known && id !== mine) {
     // someone else's appendix: use it only when it is clearly the spouse's
@@ -239,6 +344,7 @@ function applyAppendix(doc, a) {
   $("#spouseSection").hidden = !isMarried();
   syncChildren();
   syncChecks();
+  renderCouple();
 }
 
 function removeDoc(id) {
@@ -251,11 +357,52 @@ function removeDoc(id) {
   renderDocs();
 }
 
+function docOwner(d) {
+  const receipt = state.receipts.find((r) => r.docId === d.id);
+  if (receipt) {
+    const { owner, by } = receiptOwner(receipt);
+    return by === "both" ? " · על שם שניכם, נרשמת אצל בן הזוג הרשום"
+      : { filer: " · שלי", spouse: " · של בן/בת הזוג", "": " · עוד לא ידוע על שם מי הקבלה" }[owner];
+  }
+  const emp = state.employers.find((e) => e.docId === d.id);
+  return emp ? { filer: " · שלי", spouse: " · של בן/בת הזוג", "": " · עוד לא ידוע של מי הטופס" }[ownerOf(emp).owner] : "";
+}
+
+// Areas of the documents step. "empty" is shown when the area has no document;
+// an area without it appears only when needed.
+const DOC_GROUPS = [
+  { title: "בקריאה", has: (d) => d.status === "loading" },
+  { title: "טופסי 106", type: "form_106", empty: "עוד לא הועלה טופס 106." },
+  { title: "תלושי שכר", type: "payslip" },
+  { title: "קבלות על תרומות", type: "donation_receipt", empty: "עוד לא הועלו קבלות." },
+  { title: "ספח תעודת זהות", type: "id_appendix", empty: "עוד לא הועלה ספח." },
+];
+const groupOf = (d) => DOC_GROUPS.find((g) => (g.has ? g.has(d) : d.status === "done" && d.doc_type === g.type));
+
 function renderDocs() {
-  const ul = $("#docList");
+  const box = $("#docList");
   $("#noDocsHint").hidden = state.docs.length > 0;
-  ul.innerHTML = "";
-  for (const d of state.docs) {
+  box.innerHTML = "";
+  if (!state.docs.length) return;
+  const other = { title: "מסמכים אחרים וקבצים שלא נקראו" };
+  for (const g of [...DOC_GROUPS, other]) {
+    const docs = state.docs.filter((d) => (groupOf(d) || other) === g);
+    if (!docs.length && !g.empty) continue;
+    const area = document.createElement("section");
+    area.className = "doc-group";
+    area.innerHTML = `<h3>${g.title} <span class="count">(${docs.length})</span></h3>`;
+    if (docs.length) area.append(docItems(docs));
+    else area.insertAdjacentHTML("beforeend", `<p class="muted small empty">${g.empty}</p>`);
+    box.append(area);
+  }
+}
+
+function docItems(docs) {
+  const ul = document.createElement("ul");
+  ul.className = "doclist";
+  // each spouse's documents together, the undecided ones last
+  const rank = (d) => { const e = [...state.employers, ...state.receipts].find((x) => x.docId === d.id); return e ? ["filer", "spouse", ""].indexOf((e.fields ? ownerOf(e) : receiptOwner(e)).owner) : 0; };
+  for (const d of [...docs].sort((a, b) => rank(a) - rank(b))) {
     const li = document.createElement("li");
     let badge;
     if (d.status === "loading") badge = `<span class="spinner"></span>`;
@@ -265,7 +412,7 @@ function renderDocs() {
     li.innerHTML = `
       <div class="info">
         <div>${file(d.name)} &nbsp; ${badge}</div>
-        ${d.summary ? `<div class="muted small" style="margin:2px 0 0">${esc(d.summary)}</div>` : ""}
+        ${d.summary ? `<div class="muted small" style="margin:2px 0 0">${esc(d.summary + docOwner(d))}</div>` : ""}
         ${d.error ? `<div class="small" style="color:var(--err)">${esc(d.error)}</div>` : ""}
         ${d.warnings?.length ? `<ul class="warnings">${d.warnings.map((w) => `<li>⚠️ ${esc(w)}</li>`).join("")}</ul>` : ""}
       </div>`;
@@ -279,6 +426,7 @@ function renderDocs() {
     li.appendChild(del);
     ul.appendChild(li);
   }
+  return ul;
 }
 
 // ---------- 2. income ----------
@@ -337,10 +485,15 @@ function renderIncome() {
     const owner = document.createElement("select");
     owner.setAttribute("aria-label", "של מי המעסיק");
     owner.style.width = "auto";
-    owner.innerHTML = `<option value="filer">המעסיק שלי</option><option value="spouse">המעסיק של בן/בת הזוג</option>`;
-    owner.value = emp.owner;
-    owner.onchange = () => { emp.owner = owner.value; };
+    owner.innerHTML = `<option value="">של מי הטופס?</option><option value="filer">המעסיק שלי</option><option value="spouse">המעסיק של בן/בת הזוג</option>`;
+    const who = ownerOf(emp);
+    owner.value = who.owner;
+    owner.classList.toggle("invalid", !who.owner && hasAmounts(emp));
+    owner.onchange = () => { chooseOwner(emp, owner.value); renderIncome(); };
     $("header", card).appendChild(owner);
+    const why = who.by === "id" ? "✓ השיוך זוהה לפי מספר הזהות שבטופס"
+      : !who.owner && hasAmounts(emp) ? "לא ידוע של מי הטופס. צריך לבחור, או למלא את מספרי הזהות של שני בני הזוג." : "";
+    if (why) $(".meta", card).insertAdjacentHTML("beforeend", `<div class="owner-note">${why}</div>`);
     if (!emp.docId) {
       const del = document.createElement("button");
       del.className = "icon-btn";
@@ -406,7 +559,7 @@ function renderAmounts() {
 }
 
 function addEmployer(render = true) {
-  state.employers.push({ id: nextId++, docId: null, owner: "filer", source_file: "", employer_name: "", employer_tax_file: "",
+  state.employers.push({ id: nextId++, docId: null, owner: "", source_file: "", employer_name: "", employer_tax_file: "",
                          tax_year: null, issuer_he: "", fields: {}, found: {}, warnings: [] });
   if (render) renderIncome();
 }
@@ -414,14 +567,15 @@ $("#addEmployer").onclick = () => addEmployer();
 
 function incomeTotals() {
   const emps = state.employers.filter(inYear);
-  const sum = (k) => emps.reduce((s, e) => s + (e.fields[k] || 0), 0);
-  return { income: sum("taxable_income"), tax: sum("tax_withheld"), count: emps.length };
+  const sum = (k, list = emps) => list.reduce((s, e) => s + (e.fields[k] || 0), 0);
+  const of = (who) => sum("taxable_income", emps.filter((e) => ownerOf(e).owner === who));
+  return { income: sum("taxable_income"), tax: sum("tax_withheld"), count: emps.length, filer: of("filer"), spouse: of("spouse") };
 }
 
 function renderIncomeTotals() {
   const t = incomeTotals();
   $("#incomeTotals").innerHTML = `
-    <div class="tile"><div class="label">סך הכנסה ממשכורת</div><div class="value">${fmt(t.income)}</div></div>
+    <div class="tile"><div class="label">סך הכנסה ממשכורת</div><div class="value">${fmt(t.income)}</div>${t.spouse ? `<div class="label">שלי ${fmt(t.filer)} · של בן/בת הזוג ${fmt(t.spouse)}</div>` : ""}</div>
     <div class="tile"><div class="label">סך מס שנוכה</div><div class="value">${fmt(t.tax)}</div></div>
     <div class="tile"><div class="label">מעסיקים בשנת ${state.year}</div><div class="value">${t.count}</div></div>`;
 }
@@ -460,7 +614,27 @@ function renderDonations() {
     date.value = r.date || "";
     date.oninput = () => { r.date = date.value; refreshCalc(); };
     cell(date);
-    cell(moneyInput(r.amount, (v) => { r.amount = v; refreshCalc(); }));
+    cell(moneyInput(r.amount, (v) => { r.amount = v; showOwner(); refreshCalc(); }));
+    const owner = document.createElement("select");
+    owner.setAttribute("aria-label", "על שם מי הקבלה");
+    owner.innerHTML = `<option value="">על שם מי?</option><option value="filer">שלי</option><option value="spouse">של בן/בת הזוג</option>`;
+    const why = document.createElement("div");
+    why.className = "owner-note hint";
+    const showOwner = () => {
+      const who = receiptOwner(r);
+      const unknown = !who.owner && r.amount > 0;
+      owner.value = who.owner;
+      for (const o of owner.options) o.disabled = who.by === "name" && o.value !== who.owner;
+      owner.classList.toggle("invalid", unknown);
+      why.textContent = who.by === "both" ? "✓ שני השמות מופיעים, ולכן אצל בן הזוג הרשום"
+        : who.by === "name" ? "✓ רק השם הזה מופיע בקבלה"
+        : !unknown ? "" : r.docId ? "לא מצאנו בקבלה את השמות שלכם. צריך לבחור." : "צריך לבחור.";
+    };
+    owner.onchange = () => { r.owner = owner.value; showOwner(); refreshCalc(); };
+    showOwner();
+    const ownerBox = document.createElement("div");
+    ownerBox.append(owner, why);
+    cell(ownerBox);
     const del = document.createElement("button");
     del.className = "icon-btn"; del.textContent = "✕"; del.title = "הסרה";
     del.onclick = () => {
@@ -475,7 +649,7 @@ function renderDonations() {
 }
 
 function addReceipt(render = true) {
-  state.receipts.push({ id: nextId++, docId: null, source_file: "", institution_number: "", date: "", amount: null, include: true });
+  state.receipts.push({ id: nextId++, docId: null, owner: "", source_file: "", institution_number: "", date: "", amount: null, include: true });
   if (render) renderDonations();
 }
 $("#addReceipt").onclick = () => addReceipt();
@@ -483,10 +657,11 @@ $("#addReceipt").onclick = () => addReceipt();
 function renderDonationResult() {
   const d = state.calc?.donations;
   if (!d) return;
+  const waiting = unownedReceipts().reduce((sum, r) => sum + r.amount, 0);
   $("#donationTiles").innerHTML = `
-    <div class="tile"><div class="label">סה"כ מקבלות</div><div class="value">${fmt(d.total)}</div></div>
+    <div class="tile"><div class="label">סה"כ מקבלות</div><div class="value">${fmt(d.total + d.spouse_total)}</div>${d.spouse_total || waiting ? `<div class="label">שלי ${fmt(d.total - waiting)} · של בן/בת הזוג ${fmt(d.spouse_total)}${waiting ? ` · ממתין לבחירה ${fmt(waiting)}` : ""}</div>` : ""}</div>
     <div class="tile"><div class="label">תרומות דרך המעסיק (טופס 106)</div><div class="value">${fmt(d.via_employer)}</div></div>
-    <div class="tile"><div class="label">זיכוי משוער (35%)</div><div class="value">${fmt(d.credit)}</div></div>`;
+    <div class="tile"><div class="label">זיכוי משוער (35%)</div><div class="value">${waiting ? "אחרי הבחירה" : fmt(d.credit)}</div></div>`;
   $("#donationNotes").innerHTML =
     d.notes.map((n) => `<li>${esc(n)}</li>`).join("") +
     d.excluded.map((x) => `<li class="warn">${file(x.source_file)} לא נכללה: ${esc(x.reason)}</li>`).join("");
@@ -693,10 +868,10 @@ function payload() {
   return {
     year: state.year,
     employers: state.employers.map((e) => ({
-      source_file: e.source_file, owner: e.owner, employer_name: e.employer_name, employer_tax_file: e.employer_tax_file,
+      source_file: e.source_file, owner: ownerOf(e).owner || "filer", employer_name: e.employer_name, employer_tax_file: e.employer_tax_file,
       tax_year: e.tax_year, fields: Object.fromEntries(Object.entries(e.fields).filter(([, v]) => v !== null && v !== undefined)),
     })),
-    receipts: state.receipts.filter((r) => r.amount).map((r) => ({ source_file: r.source_file, amount: r.amount, date: r.date, include: r.include })),
+    receipts: state.receipts.filter((r) => r.amount).map((r) => ({ source_file: r.source_file, owner: receiptOwner(r).owner || "filer", amount: r.amount, date: r.date, include: r.include })),
     extra_points: state.extraPoints || 0,
     checks: activeChecks(),
     credits: activeCredits(),
@@ -728,6 +903,12 @@ function renderSummary() {
 function renderResult() {
   const e = state.calc.estimate;
   const box = $("#result");
+  if (unownedEmployers().length || unownedReceipts().length) {
+    box.className = "result none";
+    box.innerHTML = `<div class="sub">כדי לחשב, יש לבחור של מי כל טופס 106 וכל קבלה.</div>`;
+    $("#breakdown").innerHTML = "";
+    return;
+  }
   if (!e.income) {
     box.className = "result none";
     box.innerHTML = `<div class="sub">כדי לחשב, יש להזין הכנסה ומס שנוכה בשלב "הכנסות".</div>`;
@@ -743,7 +924,7 @@ function renderResult() {
     box.className = "result none";
     box.innerHTML = `<div class="sub">לפי החישוב אין החזר ואין חוב</div>`;
   }
-  if (state.employers.some((x) => inYear(x) && x.owner === "spouse"))
+  if (state.employers.some((x) => inYear(x) && ownerOf(x).owner === "spouse"))
     box.insertAdjacentHTML("beforeend", `<div class="sub">ההערכה כוללת רק את ההכנסה שלך. לחישוב של שני בני הזוג יש להשתמש בסימולטור הרשמי.</div>`);
   if (Object.keys(payload().amounts).length)
     box.insertAdjacentHTML("beforeend", `<div class="sub">הסכומים הנוספים שהוזנו לא נכללים בהערכה הזו.</div>`);
@@ -775,8 +956,7 @@ function renderMissing() {
     if (sid && !validIsraeliId(sid)) missing.push("מספר זהות תקין של בן/בת הזוג");
   }
   if (!incomeTotals().income) missing.push("הכנסה ממשכורת");
-  const spouseData = state.employers.some((e) => inYear(e) && e.owner === "spouse" && Object.values(e.fields).some(Boolean)) || spouseAmounts().length;
-  if (spouseData && !isMarried()) missing.push("הוזנו סכומים של בן/בת הזוג, אבל המצב המשפחתי אינו נשוי/אה");
+  missing.push(...ownerErrors());
   if (unplacedChildren()) missing.push('בחירה איפה כל ילד נספר, בשלב "פרטים אישיים"');
   const scope = activeChecks().some((k) => k === "income_both" || k === "income_own");
   $("#missing").innerHTML = (missing.length ? `<li class="warn">חסרים פרטים: ${missing.join(", ")}</li>` : "") +
@@ -801,9 +981,60 @@ $("#personalForm").elements.marital_status.addEventListener("change", () => {
   syncChildren();
   renderChildren();
   syncChecks();
+  renderCouple();
 });
 for (const f of ["#personalForm", "#spouseForm"])
-  $(f).addEventListener("input", () => { if (state.step === 5) renderMissing(); });
+  $(f).addEventListener("input", () => { renderCouple(); if (state.step === 5) renderMissing(); });
+
+// ---------- swapping the registered spouse and the other one ----------
+const CHECK_PAIRS = [["blind_filer", "blind_spouse"], ["code_029", "code_129"], ["code_028", "code_153"]];
+const CHILD_ROW_PAIRS = [["260", "262"], ["190", "291"]];
+const PLACE_SWAP = { mine: "spouse", spouse: "mine", not_mine: "not_spouse", not_spouse: "not_mine" };
+
+function renderCouple() {
+  $("#coupleBar").hidden = !isMarried();
+  const name = (sel) => esc($(sel).value.trim() || "עוד לא מולא שם");
+  $("#coupleNames").innerHTML = `בן הזוג הרשום (מגיש הבקשה): <b>${name("#personalForm [name=first_name]")}</b> · בן/בת הזוג: <b>${name("#spouseForm [name=spouse_first_name]")}</b>`;
+}
+
+function swapKeys(obj, a, b) {
+  const [first, second] = [obj[a] ?? null, obj[b] ?? null];
+  obj[a] = second;
+  obj[b] = first;
+}
+
+// Everything that belongs to one spouse changes sides; what the couple shares stays
+function swapSpouses() {
+  const mine = $("#personalForm").elements;
+  for (const theirs of $("#spouseForm").elements) {
+    const own = mine[theirs.name.replace("spouse_", "")];
+    [own.value, theirs.value] = [theirs.value, own.value];
+  }
+  state.autoId = "";      // the user has just said who is who
+  for (const e of state.employers) e.owner = { filer: "spouse", spouse: "filer" }[e.owner] || "";
+  for (const r of state.receipts) r.owner = { filer: "spouse", spouse: "filer" }[r.owner] || "";
+  for (const r of state.meta.amounts.flatMap((g) => g.rows)) if (r.codes.length === 2) swapKeys(state.amounts, ...r.codes);
+  for (const r of state.meta.credits.rows) swapKeys(state.credits, ...r.keys);
+  for (const [a, b] of CHILD_ROW_PAIRS)
+    for (const age of state.meta.credits.ages) swapKeys(state.credits, `children_${a}_${age.key}`, `children_${b}_${age.key}`);
+  for (const c of state.children) c.place = PLACE_SWAP[c.place] || c.place;
+  const other = Object.fromEntries(CHECK_PAIRS.flatMap(([a, b]) => [[a, b], [b, a]]));
+  state.checks = new Set([...state.checks].map((k) => other[k] || k));
+  swapKeys(state, "extraPoints", "otherExtraPoints");
+  $("#extraPoints").value = state.extraPoints ?? "";
+  for (const input of [mine.id_number, $("#spouseForm").elements.spouse_id_number]) input.dispatchEvent(new Event("blur"));
+  syncChildren();
+  renderChildren();
+  syncChecks();
+  go(state.step);
+
+  const review = [];
+  if (["phone", "email", "phone_other"].some((k) => mine[k].value)) review.push("הטלפון והמייל");
+  if ($$("#bankForm input").some((i) => i.value)) review.push("חשבון הבנק");
+  if (["income_own", "spouse_separate", "spouse_no_income"].some((k) => state.checks.has(k))) review.push('הסימונים תחת "הדו"ח הוא על"');
+  $("#swapNote").textContent = `הוחלפתם. ${review.length ? `אלה לא הוחלפו, ולכן כדאי לבדוק אותם: ${review.join(", ")}. ` : ""}אם הסימולטור כבר פתוח, צריך לפתוח אותו שוב.`;
+}
+$("#swapSpouses").onclick = swapSpouses;
 
 $("#generate").addEventListener("click", async () => {
   const btn = $("#generate");
@@ -854,6 +1085,8 @@ let simManual = [];   // details the user has to complete in the site's own wiza
 
 async function openSimulator() {
   if (!incomeTotals().income) return simNote('יש להזין קודם הכנסה ומס שנוכה בשלב "הכנסות".');
+  if (!$("#personalForm").elements.marital_status.value) return simNote('יש לבחור קודם מצב משפחתי בשלב "פרטים אישיים". הוא קובע איך האתר מחשב.');
+  if (ownerErrors().length) return simNote(`${ownerErrors().map(esc).join("<br>")}`);
   if (creditErrors().length) return simNote(`יש לתקן קודם את הפרטים לנקודות זיכוי: ${esc(creditErrors().join("; "))}`);
   simNote("פותח את הסימולטור...");
   const r = await post("/api/simulator", payload());

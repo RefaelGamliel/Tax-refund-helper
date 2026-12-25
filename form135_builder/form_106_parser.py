@@ -125,6 +125,7 @@ class GenericForm106Parser(BaseParser):
             result.layout, result.layout_he = layout.name, layout.name_he
         result.tax_year = self.extract_year(pages)
         result.employer_tax_file, result.employee_id = self.extract_ids(pages)
+        result.id_hints = self.extract_id_hints(pages, result.employer_tax_file)
         result.employer_name = self.extract_employer_name(pages)
         if layout:
             result.fields = self.extract_by_layout(layout, pages, source_file, result)
@@ -281,6 +282,19 @@ class GenericForm106Parser(BaseParser):
                         tax_file = w["text"]
                         break
         return tax_file, employee_id
+
+    @staticmethod
+    def extract_id_hints(pages, tax_file):
+        """Every 8-9 digit number that could be the holder's ID. Some forms print it without a
+        digit or without a label we know, so the page compares these with the couple's IDs."""
+        hints = []
+        for page in pages:
+            text = page.get("full_text") or ""
+            found = re.findall(r"(?<![\d.,/-])\d{8,9}(?![\d,/-]|\.\d)", text)
+            found += ["".join(m) for m in re.findall(r"(?<![\d.,/-])(\d{7,8})-(\d)(?![\d,/-])", text)]
+            found += ["".join(m.split()) for m in re.findall(r"(?<![\d.,/-])(?<!\d )\d(?: \d){7,8}(?! ?\d)", text)]
+            hints += [h for h in found if h != tax_file and h not in hints]
+        return hints
 
     def _id_below_header(self, words):
         """Table layout: the ID is printed under its "זהות" header, not beside it.

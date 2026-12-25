@@ -23,6 +23,7 @@ class EmployerYear:
     employer_name: str = ""
     employer_tax_file: str = ""   # תיק ניכויים
     employee_id: str = ""
+    id_hints: list = field(default_factory=list)   # digits that may be the holder's ID, maybe partial
     tax_year: Optional[int] = None
     issuer: str = "generic"       # payroll vendor module that parsed it
     layout: str = ""              # recognized page layout (layouts_106), "" if unknown
@@ -44,6 +45,9 @@ class DonationReceipt:
     institution_name: str = ""
     institution_number: str = ""
     section_46_mentioned: bool = False
+    owner: str = "filer"                  # who donated: "filer" / "spouse"
+    name_lines: list = field(default_factory=list)   # the receipt's text, to look for the donor's name in
+    id_hints: list = field(default_factory=list)     # digits that may be the donor's ID
     confidence: float = 0.0
     warnings: list = field(default_factory=list)
 

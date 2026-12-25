@@ -21,6 +21,11 @@
 <nav class="stepper" id="stepper"></nav>
 
 <main>
+  <div class="couple-bar" id="coupleBar" hidden>
+    <div><span id="coupleNames"></span><div class="small" id="swapNote" role="status"></div></div>
+    <button type="button" class="btn" id="swapSpouses">⇄ החלפה ביניכם</button>
+  </div>
+
   <!-- 1. documents -->
   <section class="step" data-step="1" data-title="מסמכים">
     <div class="card">
@@ -32,7 +37,7 @@
         <strong>גרירת קבצים לכאן</strong>
         <span class="muted">או לחיצה לבחירה מהמחשב</span>
       </label>
-      <ul class="doclist" id="docList"></ul>
+      <div id="docList"></div>
       <p class="muted small" id="noDocsHint">אין מסמכים? אפשר להמשיך ולהזין את הנתונים ידנית.</p>
     </div>
     <div class="actions"><span></span><button class="btn primary" data-next>המשך</button></div>
@@ -67,9 +72,9 @@
   <section class="step" data-step="3" data-title="תרומות" hidden>
     <div class="card">
       <h2>תרומות (סעיף 46)</h2>
-      <p class="muted">תרומה למוסד מוכר מזכה ב-35% מסכומה. הקבלות שהועלו מופיעות כאן, ואפשר להוסיף קבלות ידנית.</p>
+      <p class="muted">תרומה למוסד מוכר מזכה ב-35% מסכומה. הקבלות שהועלו מופיעות כאן, ואפשר להוסיף קבלות ידנית. קבלה על שם שניכם נרשמת אצל בן הזוג הרשום, ואפשר להעביר אותה לבן/בת הזוג. קבלה על שם אחד מכם נשארת אצלו.</p>
       <table class="table" id="donationTable">
-        <thead><tr><th>לכלול</th><th style="min-width:150px">קובץ / מוסד</th><th>מספר מוסד</th><th>תאריך</th><th>סכום (₪)</th><th></th></tr></thead>
+        <thead><tr><th>לכלול</th><th style="min-width:150px">קובץ / מוסד</th><th>מספר מוסד</th><th>תאריך</th><th>סכום (₪)</th><th>על שם מי</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
       <button class="btn ghost" id="addReceipt">+ הוספת קבלה</button>

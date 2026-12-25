@@ -35,7 +35,7 @@ def process_pages(pages, source_file, forced_type=None) -> ProcessedDocument:
     if parser:
         doc.parsed = parser(pages, source_file)
     elif doc_type == dc.PAYSLIP:
-        doc.error = "תמיכה בתלושי שכר עדיין בפיתוח"
+        doc.error = "תלושי שכר עדיין לא נקראים, והסכומים מהם לא נכנסים לחישוב. במקומם צריך את טופס 106 השנתי."
     elif doc_type == dc.UNKNOWN:
         text = "".join(p.get("full_text") or "" for p in pages).strip()
         if not text:

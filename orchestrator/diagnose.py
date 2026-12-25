@@ -130,7 +130,7 @@ def report(path, password=None, forced_type=None):
     if doc.parsed is not None and hasattr(doc.parsed, "fields"):
         e = doc.parsed
         p(f"layout: {e.layout or 'unknown'}  vendor: {e.issuer}  year: {e.tax_year}  tax file found: {bool(e.employer_tax_file)}  "
-          f"employee id found: {bool(e.employee_id)}  employer name: {mask_label(e.employer_name) or '-'}")
+          f"employee id found: {bool(e.employee_id)}  possible ids: {len(e.id_hints)}  employer name: {mask_label(e.employer_name) or '-'}")
         for k, f in e.fields.items():
             p(f"  field {k}: {mask(str(f.value))}  via {mask_label(f.source_label)}")
         for w in e.warnings:

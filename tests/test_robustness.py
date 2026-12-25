@@ -145,3 +145,20 @@ def test_api_password_and_forced_type(protected):
     r = client.post("/api/documents", files=[("files", ("p.pdf", data, "application/pdf"))],
                     data={"password": "000000018", "doc_type": "form_106"}).json()[0]
     assert r["error_code"] == "" and r["employer"]["fields"]["taxable_income"]["value"] == 185432
+
+
+@pytest.mark.parametrize("lines", [
+    ["תלוש שכר לחודש ינואר", "שכר יסוד 9,000", "שכר נטו 7,000"],      # no final letters: direction by known words
+    ["תלוש משכורת 01/2020", "ימי עבודה 22", "ניכויים", "נטו לתשלום 7,000", "ברוטו לשנת המס 9,000"],
+])
+def test_payslip_is_told_apart_from_form_106(tmp_path, lines):
+    from bidi.algorithm import get_display
+
+    from tests.synthetic_docs import _canvas
+    path = str(tmp_path / "slip.pdf")
+    c = _canvas(path)
+    for n, line in enumerate(lines):
+        c.drawRightString(560, 800 - 20 * n, get_display(line))
+    c.save()
+    doc = process_file(path)
+    assert doc.doc_type == "payslip" and doc.error       # recognized, but its amounts are not read yet

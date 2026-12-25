@@ -16,7 +16,7 @@ from decimal import Decimal
 
 from .amount_fields import ROWS as AMOUNT_ROWS, applicable_amounts
 from .checkboxes import applicable_checks
-from .codes import DONATIONS_135_CODE, FIELDS_106
+from .codes import DONATIONS_135_CODES, FIELDS_106
 from .credit_fields import applicable_credits
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "templates")
@@ -45,7 +45,7 @@ class Form135Data:
 
 
 def build_form135_data(tax_year, personal, employers, donation_summary=None, estimate=None, checks=(),
-                       credits=None, amounts=None):
+                       credits=None, amounts=None, spouse_donations=None):
     data = Form135Data(tax_year=tax_year,
                        personal=asdict(personal) if hasattr(personal, "__dataclass_fields__") else dict(personal))
     married = data.personal.get("marital_status") == "נשוי/אה"
@@ -67,12 +67,12 @@ def build_form135_data(tax_year, personal, employers, donation_summary=None, est
             "name": emp.employer_name, "tax_file": emp.employer_tax_file,
             "income": emp.amount("taxable_income"), "tax": emp.amount("tax_withheld"), "owner": emp.owner,
         })
-    if donation_summary and donation_summary.total:
-        code = DONATIONS_135_CODE
-        data.codes[code] = data.codes.get(code, Decimal(0)) + donation_summary.total
+    for code, summary in zip(DONATIONS_135_CODES, (donation_summary, spouse_donations if married else None)):
+        if not summary or not summary.total:
+            continue
+        data.codes[code] = data.codes.get(code, Decimal(0)) + summary.total
         data.code_labels[code] = "תרומות לפי סעיף 46"
-        data.sources.setdefault(code, []).append(
-            f"{len(donation_summary.included)} קבלות: {donation_summary.total:,.0f}")
+        data.sources.setdefault(code, []).append(f"{len(summary.included)} קבלות: {summary.total:,.0f}")
     for code, amount in applicable_amounts(amounts, married, tax_year).items():
         data.codes[code] = amount
         data.code_labels[code] = AMOUNT_ROWS[code][0]["he"]

@@ -48,6 +48,7 @@ def employer_json(e: EmployerYear):
     return {
         "source_file": os.path.basename(e.source_file), "employer_name": e.employer_name,
         "employer_tax_file": e.employer_tax_file, "employee_id": e.employee_id,
+        "id_hints": e.id_hints,      # for this computer's page only, to tell the couple's forms apart
         "tax_year": e.tax_year, "issuer": e.issuer, "layout": e.layout,
         "issuer_he": e.layout_he or ISSUERS_HE.get(e.issuer, e.issuer),
         "fields": {k: {"value": _num(f.value), "label": f.source_label, "confidence": f.confidence}
@@ -59,7 +60,9 @@ def employer_json(e: EmployerYear):
 def receipt_json(r: DonationReceipt):
     return {"source_file": os.path.basename(r.source_file), "amount": _num(r.amount), "date": r.date or "",
             "tax_year": r.tax_year, "institution_number": r.institution_number,
-            "section_46": r.section_46_mentioned, "confidence": r.confidence, "warnings": r.warnings}
+            "section_46": r.section_46_mentioned,
+            "name_lines": r.name_lines, "id_hints": r.id_hints,   # for this computer's page only, to find the donor
+            "confidence": r.confidence, "warnings": r.warnings}
 
 
 @app.get("/api/meta")
@@ -125,6 +128,7 @@ class EmployerIn(BaseModel):
 
 class ReceiptIn(BaseModel):
     source_file: str = ""
+    owner: Literal["filer", "spouse"] = "filer"
     amount: float = 0
     date: str = ""
     include: bool = True
@@ -163,26 +167,32 @@ def _build(req: CalcIn):
                                                  source_file=emp.source_file)
         employers.append(emp)
     receipts = [DonationReceipt(source_file=r.source_file or "הזנה ידנית", amount=Decimal(str(r.amount)),
-                                date=r.date, tax_year=_year_of(r.date))
+                                date=r.date, tax_year=_year_of(r.date), owner=r.owner)
                 for r in req.receipts if r.include and r.amount]
     own = [e for e in employers if e.owner == "filer"]     # the estimate covers the filer only
     income = sum((e.amount("taxable_income") for e in own), Decimal(0))
     withheld = sum((e.amount("tax_withheld") for e in own), Decimal(0))
     via_employer = sum((e.amount("donations_106") for e in own), Decimal(0))
-    summary = summarize_donations(receipts, req.year, income, via_employer)
+    summary = summarize_donations([r for r in receipts if r.owner == "filer"], req.year, income, via_employer)
+    spouse_donations = summarize_donations([r for r in receipts if r.owner == "spouse"], req.year)
     est = estimate_refund(req.year, income, withheld,
                           credit_points=RESIDENT_BASE_CREDIT_POINTS + req.extra_points,
                           donation_credit=summary.credit)
-    return employers, summary, est, via_employer
+    return employers, summary, est, via_employer, spouse_donations
 
 
 @app.post("/api/estimate")
 def estimate(req: CalcIn):
-    _, s, est, via_employer = _build(req)
+    _, s, est, via_employer, theirs = _build(req)
+    notes = list(s.notes)
+    if theirs.total:
+        if not s.total and not via_employer:
+            notes = []        # "below the minimum" would be about an empty list
+        notes.append(f"קבלות של בן/בת הזוג ({theirs.total:,.0f} ₪) נרשמות בקוד 237, ולא נכללות בהערכה הזו")
     return {
         "donations": {"total": _num(s.total), "via_employer": _num(via_employer), "eligible": _num(s.eligible),
-                      "credit": _num(s.credit), "notes": s.notes,
-                      "excluded": [{"source_file": r.source_file, "reason": why} for r, why in s.excluded]},
+                      "credit": _num(s.credit), "notes": notes, "spouse_total": _num(theirs.total),
+                      "excluded": [{"source_file": r.source_file, "reason": why} for r, why in s.excluded + theirs.excluded]},
         "estimate": {"income": _num(est.income), "gross_tax": _num(est.gross_tax), "surtax": _num(est.surtax),
                      "credit_points": est.credit_points, "credit_points_value": _num(est.credit_points_value),
                      "donation_credit": _num(est.donation_credit), "tax_due": _num(est.tax_due),
@@ -194,12 +204,12 @@ def estimate(req: CalcIn):
 
 @app.post("/api/form135")
 def form135(req: CalcIn):
-    employers, s, est, _ = _build(req)
+    employers, s, est, _, theirs = _build(req)
     known = PersonalDetails.__dataclass_fields__
     personal = PersonalDetails(**{k: v for k, v in req.personal.items() if k in known})
     try:
         data = build_form135_data(req.year, personal, employers, s, est, checks=req.checks,
-                                  credits=req.credits, amounts=req.amounts)
+                                  credits=req.credits, amounts=req.amounts, spouse_donations=theirs)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     pdf, mode = render_form135(data)
@@ -218,11 +228,11 @@ def open_official_simulator(req: CalcIn):
     No names, ID numbers, contact, home address or bank details."""
     from simulator import official
     from simulator.details import build_details, manual_reminders
-    employers, s, est, _ = _build(req)
+    employers, s, est, _, theirs = _build(req)
     status = req.personal.get("marital_status", "")
     try:
         data = build_form135_data(req.year, PersonalDetails(marital_status=status), employers, s,
-                                  amounts=req.amounts)
+                                  amounts=req.amounts, spouse_donations=theirs)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     codes = {k: float(v) for k, v in data.codes.items() if v}
