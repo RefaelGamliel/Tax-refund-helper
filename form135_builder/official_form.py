@@ -166,6 +166,24 @@ def render_official(data, template_year=None) -> bytes:
         c.setFont("F135B", size)
         c.drawCentredString(box["x"] + box["w"] / 2, y_of(box["page"], box["y"] + box["h"] / 2 + size * 0.36), "X")
 
+    # credit-point details: numbers and dates
+    for key, value in data.credits.items():
+        spot = layout.get("credit_fields", {}).get(key)
+        if not spot:
+            continue
+        c = canvases[spot["page"]]
+        c.setFont("F135B", spot.get("size", 9))
+        y = y_of(spot["page"], spot["y"])
+        if "cells" in spot:      # one digit per printed cell, aligned to the right
+            for x, digit in zip(reversed(spot["cells"]), reversed(value)):
+                c.drawCentredString(x, y, digit)
+        elif "day_x" in spot:
+            year, month, day = value.split("-")
+            for x, part in ((spot["day_x"], day), (spot["month_x"], month), (spot["year_x"], year)):
+                c.drawCentredString(x, y, part)
+        else:
+            c.drawCentredString(spot["x"], y, value)
+
     # amounts by code
     off = layout["code_offset"]
     amounts = dict(data.codes)

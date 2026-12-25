@@ -1,0 +1,109 @@
+# form135_builder/credit_fields.py
+# Form 135 credit-point details that take a number or a date (part 8 of the
+# form, and the arrival dates in part 1). Box marks are in checkboxes.py.
+# Positions are in templates/layout_<year>.json under "credit_fields".
+#
+# They are only printed on the form: the refund estimate does not use them.
+import datetime
+
+CHILD_AGES = [{"key": "born", "he": "נולדו בשנת המס"}, {"key": "1_5", "he": "מלאו 1-5"},
+              {"key": "6_17", "he": "מלאו 6-17"}, {"key": "18", "he": "מלאו 18"}]
+
+# who: None = everyone, "married" / "single" = only then
+CHILD_ROWS = [
+    {"code": "260", "who": None, "he": "ילדים בחזקתי",
+     "hint": "למי שאינו נשוי: ילדים בחזקתי שבגינם אני מקבל/ת קצבת ילדים"},
+    {"code": "262", "who": "married", "he": "ילדים בחזקת בן/בת הזוג"},
+    {"code": "190", "who": None, "he": "ילדים שאינם בחזקתי",
+     "hint": "למי שאינו נשוי: גם ילדים בחזקתי שבגינם אינני מקבל/ת קצבת ילדים"},
+    {"code": "291", "who": "married", "he": "ילדים שאינם בחזקת בן/בת הזוג"},
+    {"code": "022", "who": "single", "he": "הורה יחיד",
+     "hint": "ילדים שאין להם הורה שני רשום במרשם האוכלוסין, או שההורה נפטר. רושמים אותם גם בשדה 260"},
+]
+
+RESIDENCY_CHECKS = ["new_immigrant", "veteran_returning", "returning_foreign_relief"]
+
+# One row per detail; "keys" and "codes" are (filer, spouse)
+ROWS = [
+    {"he": "תאריך הגעה לישראל (חלק א' בטופס)", "type": "date", "keys": ["arrival_date", "spouse_arrival_date"],
+     "requires_any": RESIDENCY_CHECKS},
+    {"he": "עולה חדש: תאריך העלייה", "type": "date", "keys": ["aliyah_date", "spouse_aliyah_date"]},
+    {"he": "תושב חוזר \"מוטב\": תאריך החזרה", "type": "date", "keys": ["return_date", "spouse_return_date"],
+     "codes": ["295", "296"]},
+    {"he": "ילדים נטולי יכולת: מספר הילדים", "type": "number", "min": 1, "max": 20, "keys": ["code_023", "code_131"],
+     "codes": ["023", "131"], "hint": "נדרשת תעודה רפואית (טופס 127)"},
+    {"he": "שחרור משירות סדיר: חודש", "type": "number", "min": 1, "max": 12,
+     "keys": ["discharge_month", "spouse_discharge_month"], "codes": ["224", "324"],
+     "hint": "כולל שירות לאומי. יש לצרף תעודת שחרור או אישור"},
+    {"he": "שחרור משירות סדיר: שנה", "type": "year", "keys": ["discharge_year", "spouse_discharge_year"],
+     "codes": ["224", "324"]},
+    {"he": "מספר חודשי שירות מלאים", "type": "number", "min": 1, "max": 99,
+     "keys": ["service_months", "spouse_service_months"], "codes": ["024", "124"]},
+    {"he": "תואר או לימודי מקצוע: שנת סיום הלימודים", "type": "year", "keys": ["study_year", "spouse_study_year"],
+     "codes": ["181", "182"], "hint": "יש לצרף טופס 119"},
+    {"he": "תואר או לימודי מקצוע: קוד מטופס 119", "type": "number", "min": 1, "max": 99,
+     "keys": ["study_code", "spouse_study_code"], "codes": ["181", "182"]},
+    {"he": "שנת סיום ההתמחות", "type": "year", "keys": ["residency_year", "spouse_residency_year"],
+     "codes": ["181", "182"], "hint": "רק אם הייתה התמחות"},
+]
+
+# Details that are meaningless without each other
+TOGETHER = [("discharge_month", "discharge_year", "service_months"), ("study_year", "study_code")]
+
+FIRST_YEAR = 1950
+
+
+def _specs():
+    specs = {}
+    for row in CHILD_ROWS:
+        for age in CHILD_AGES:
+            specs[f"children_{row['code']}_{age['key']}"] = {"type": "number", "min": 1, "max": 20, "who": row["who"]}
+    for row in ROWS:
+        for key, who in zip(row["keys"], (None, "married")):
+            specs[key] = {**row, "who": who}
+    return specs
+
+
+SPECS = _specs()
+
+
+def _check(key, value, spec):
+    try:
+        if spec["type"] == "date":
+            ok = FIRST_YEAR <= datetime.date.fromisoformat(value).year <= datetime.date.today().year
+        elif spec["type"] == "year":
+            ok = FIRST_YEAR <= int(value) <= datetime.date.today().year
+        else:
+            ok = spec["min"] <= int(value) <= spec["max"]
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(f"invalid value for {key}")
+
+
+def applicable_credits(values, married, checks=()) -> dict:
+    """Filled details that apply to this filer. Raises ValueError on invalid ones."""
+    out = {}
+    for key, value in (values or {}).items():
+        if key not in SPECS:
+            raise ValueError(f"unknown credit field: {key}")
+        spec, value = SPECS[key], str(value).strip()
+        if not value or (spec["type"] == "number" and value == "0"):
+            continue
+        if spec["who"] and (spec["who"] == "married") != married:
+            continue
+        if "requires_any" in spec and not set(spec["requires_any"]) & set(checks):
+            continue
+        _check(key, value, spec)
+        out[key] = value
+    for group in TOGETHER:
+        for prefix in ("", "spouse_"):
+            present = [prefix + k in out for k in group]
+            if any(present) and not all(present):
+                raise ValueError(f"incomplete details: {', '.join(prefix + k for k in group)}")
+    return out
+
+
+def meta():
+    return {"ages": CHILD_AGES, "children": CHILD_ROWS, "rows": ROWS, "together": TOGETHER,
+            "first_year": FIRST_YEAR, "last_year": datetime.date.today().year}

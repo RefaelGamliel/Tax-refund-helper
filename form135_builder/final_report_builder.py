@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from .checkboxes import applicable_checks
 from .codes import DONATIONS_135_CODE, FIELDS_106
+from .credit_fields import applicable_credits
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "templates")
 
@@ -39,12 +40,16 @@ class Form135Data:
     sources: dict = field(default_factory=dict)     # "158" -> ["file: value", ...]
     estimate: dict = field(default_factory=dict)
     checks: list = field(default_factory=list)      # boxes to mark, keys from checkboxes.py
+    credits: dict = field(default_factory=dict)     # numbers and dates, keys from credit_fields.py
 
 
-def build_form135_data(tax_year, personal, employers, donation_summary=None, estimate=None, checks=()):
+def build_form135_data(tax_year, personal, employers, donation_summary=None, estimate=None, checks=(),
+                       credits=None):
     data = Form135Data(tax_year=tax_year,
                        personal=asdict(personal) if hasattr(personal, "__dataclass_fields__") else dict(personal))
-    data.checks = applicable_checks(checks, data.personal.get("marital_status") == "נשוי/אה")
+    married = data.personal.get("marital_status") == "נשוי/אה"
+    data.checks = applicable_checks(checks, married)
+    data.credits = applicable_credits(credits, married, data.checks)
     for emp in employers:
         if emp.tax_year not in (None, tax_year):
             continue

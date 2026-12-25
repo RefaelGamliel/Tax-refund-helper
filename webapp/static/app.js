@@ -15,6 +15,7 @@ const state = {
   yearTouched: false,
   extraPoints: null,
   checks: new Set(),   // Form 135 boxes marked by the user
+  credits: {},         // credit-point numbers and dates, by key
   calc: null,
 };
 let nextId = 1;
@@ -414,6 +415,7 @@ function syncChecks() {
     row.hidden = !checkVisible(item);
     $("input", row).checked = state.checks.has(item.key);
   }
+  renderCredits();
 }
 
 $("#checksForm").addEventListener("change", (e) => {
@@ -426,6 +428,79 @@ $("#checksForm").addEventListener("change", (e) => {
   } else state.checks.delete(item.key);
   syncChecks();
 });
+
+// ---------- credit-point details ----------
+// Visible inputs: {key, type, min, max, label}
+function creditInputs() {
+  const { ages, children, rows } = state.meta.credits;
+  const married = isMarried();
+  const out = [];
+  for (const r of children)
+    if (!r.who || (r.who === "married") === married)
+      for (const a of ages)
+        out.push({ key: `children_${r.code}_${a.key}`, type: "number", min: 0, max: 20, label: `${r.he}, ${a.he}` });
+  for (const r of rows) {
+    if (r.requires_any && !r.requires_any.some((k) => state.checks.has(k))) continue;
+    r.keys.forEach((key, i) => {
+      if (i === 0 || married) out.push({ ...r, key, label: r.he + (i ? " (בן/בת הזוג)" : "") });
+    });
+  }
+  return out;
+}
+
+const activeCredits = () => Object.fromEntries(creditInputs().filter((i) => state.credits[i.key]).map((i) => [i.key, state.credits[i.key]]));
+
+function creditErrors() {
+  const { together, first_year, last_year } = state.meta.credits;
+  const values = activeCredits();
+  const errors = [];
+  for (const i of creditInputs()) {
+    const v = values[i.key];
+    if (!v) continue;
+    const n = Number(i.type === "date" ? v.slice(0, 4) : v);
+    const [min, max] = i.type === "number" ? [i.min, i.max] : [first_year, last_year];
+    if (!Number.isInteger(n) || n < min || n > max) errors.push(`${i.label}: הערך צריך להיות בין ${min} ל-${max}`);
+  }
+  const labels = Object.fromEntries(creditInputs().map((i) => [i.key, i.label]));
+  for (const group of together)
+    for (const prefix of ["", "spouse_"]) {
+      const keys = group.map((k) => prefix + k);
+      const empty = keys.filter((k) => !values[k]);
+      if (empty.length && empty.length < keys.length) errors.push(`חסר: ${empty.map((k) => labels[k]).join(", ")}`);
+    }
+  return errors;
+}
+
+function renderCredits() {
+  const { ages, children, rows, first_year, last_year } = state.meta.credits;
+  const visible = new Map(creditInputs().map((i) => [i.key, i]));
+  const code = (c) => (c ? ` <bdi class="code">${c}</bdi>` : "");
+  const hint = (r) => (r.hint ? `<small class="hint">${esc(r.hint)}</small>` : "");
+  const cell = (key, codeText) => {
+    const i = visible.get(key);
+    if (!i) return "<td></td>";
+    const attrs = i.type === "date" ? 'type="date"'
+      : `type="number" step="1" min="${i.type === "year" ? first_year : i.min}" max="${i.type === "year" ? last_year : i.max}"`;
+    return `<td><input ${attrs} name="${key}" aria-label="${esc(i.label)}" value="${esc(state.credits[key] || "")}">${code(codeText)}</td>`;
+  };
+  $("#childrenTable").innerHTML = `<thead><tr><th></th>${ages.map((a) => `<th>${esc(a.he)}</th>`).join("")}</tr></thead><tbody>` +
+    children.filter((r) => visible.has(`children_${r.code}_born`)).map((r) =>
+      `<tr><td>${esc(r.he)}${code(r.code)}${hint(r)}</td>${ages.map((a) => cell(`children_${r.code}_${a.key}`)).join("")}</tr>`).join("") + "</tbody>";
+  const spouse = isMarried();
+  $("#creditTable").innerHTML = `<thead><tr><th></th><th>${spouse ? "אני" : ""}</th>${spouse ? "<th>בן/בת הזוג</th>" : ""}</tr></thead><tbody>` +
+    rows.filter((r) => visible.has(r.keys[0])).map((r) =>
+      `<tr><td>${esc(r.he)}${hint(r)}</td>${r.keys.slice(0, spouse ? 2 : 1).map((k, i) => cell(k, r.codes?.[i])).join("")}</tr>`).join("") + "</tbody>";
+  renderCreditErrors();
+}
+
+const renderCreditErrors = () => {
+  $("#creditErrors").innerHTML = creditErrors().map((e) => `<li class="warn">${esc(e)}</li>`).join("");
+};
+
+for (const table of ["#childrenTable", "#creditTable"]) {
+  $(table).addEventListener("input", (e) => { state.credits[e.target.name] = e.target.value.trim(); });
+  $(table).addEventListener("change", renderCreditErrors);
+}
 
 // ---------- calculation ----------
 function payload() {
@@ -443,6 +518,7 @@ function payload() {
     receipts: state.receipts.filter((r) => r.amount).map((r) => ({ source_file: r.source_file, amount: r.amount, date: r.date, include: r.include })),
     extra_points: state.extraPoints || 0,
     checks: activeChecks(),
+    credits: activeCredits(),
     personal,
   };
 }
@@ -516,7 +592,9 @@ function renderMissing() {
   const scope = activeChecks().some((k) => k === "income_both" || k === "income_own");
   $("#missing").innerHTML = (missing.length ? `<li class="warn">חסרים פרטים: ${missing.join(", ")}</li>` : "") +
     (scope ? "" : `<li>לא סומן על הכנסות של מי הדו"ח. אפשר לסמן בשלב "פרטים אישיים", תחת "סימונים בטופס".</li>`);
-  $("#generate").disabled = missing.length > 0;
+  const errors = creditErrors();
+  $("#missing").insertAdjacentHTML("beforeend", errors.map((e) => `<li class="warn">פרטים לנקודות זיכוי. ${esc(e)}</li>`).join(""));
+  $("#generate").disabled = missing.length > 0 || errors.length > 0;
 }
 
 // Live ID validation (filer and spouse)

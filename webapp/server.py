@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from form135_builder.checkboxes import GROUPS as CHECKBOX_GROUPS
 from form135_builder.codes import FIELDS_106
+from form135_builder.credit_fields import meta as credit_meta
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
 from form135_builder.section_46_validator import summarize_donations
@@ -66,6 +67,7 @@ def meta():
                   for y in supported_years()],
         "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
         "checkboxes": CHECKBOX_GROUPS,
+        "credits": credit_meta(),
         "base_credit_points": RESIDENT_BASE_CREDIT_POINTS,
     }
 
@@ -127,6 +129,7 @@ class CalcIn(BaseModel):
     extra_points: float = 0
     personal: dict[str, str] = {}
     checks: list[str] = []
+    credits: dict[str, str] = {}
 
 
 def _year_of(date_text):
@@ -184,7 +187,8 @@ def form135(req: CalcIn):
     known = PersonalDetails.__dataclass_fields__
     personal = PersonalDetails(**{k: v for k, v in req.personal.items() if k in known})
     try:
-        data = build_form135_data(req.year, personal, employers, s, est, checks=req.checks)
+        data = build_form135_data(req.year, personal, employers, s, est, checks=req.checks,
+                                  credits=req.credits)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     pdf, mode = render_form135(data)

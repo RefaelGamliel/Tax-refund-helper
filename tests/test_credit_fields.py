@@ -1,0 +1,66 @@
+import io
+
+import pdfplumber
+import pytest
+from fastapi.testclient import TestClient
+
+from form135_builder.credit_fields import SPECS, applicable_credits
+from form135_builder.final_report_builder import build_form135_data, render_form135
+from form135_builder.models import PersonalDetails
+from form135_builder.official_form import load_layout
+from webapp.server import app
+
+client = TestClient(app)
+
+
+def _chars(credits, status, checks=()):
+    data = build_form135_data(2019, PersonalDetails(marital_status=status), [], checks=checks, credits=credits)
+    with pdfplumber.open(io.BytesIO(render_form135(data)[0])) as doc:
+        return [(pi, c["text"], (c["x0"] + c["x1"]) / 2, c["bottom"]) for pi, p in enumerate(doc.pages) for c in p.chars
+                if c["text"].isdigit() and "Arial" in c["fontname"] or "DejaVu" in c["fontname"]]
+
+
+def test_every_field_has_a_position():
+    assert set(load_layout(2019)["credit_fields"]) == set(SPECS)
+
+
+def test_values_are_printed_at_their_positions():
+    spots = load_layout(2019)["credit_fields"]
+    values = {}
+    for n, (key, spec) in enumerate(SPECS.items()):
+        if spec["who"] != "single":
+            values[key] = {"date": "2015-03-27", "year": "2018"}.get(spec["type"], str(n % 9 + 1))
+    chars = _chars(values, "נשוי/אה", ["new_immigrant"])
+
+    def digits(page, x, y, reach):
+        found = sorted((cx, t) for p, t, cx, bottom in chars
+                       if p == page and abs(cx - x) <= reach and -1 < bottom - y < 4)
+        return "".join(t for _, t in found)
+
+    for key, value in values.items():
+        s = spots[key]
+        if "cells" in s:
+            got = "".join(digits(s["page"], x, s["y"], 3) for x in s["cells"])
+        elif "day_x" in s:
+            got = "-".join(digits(s["page"], s[k], s["y"], 8) for k in ("year_x", "month_x", "day_x"))
+        else:
+            got = digits(s["page"], s["x"], s["y"], 5)
+        assert got == value, key
+
+
+def test_rules():
+    assert applicable_credits({"children_262_born": "1", "children_022_18": "2", "code_023": ""}, False) \
+        == {"children_022_18": "2"}
+    assert applicable_credits({"children_022_18": "2", "children_262_born": "0"}, True) == {}
+    assert applicable_credits({"arrival_date": "2015-03-27"}, False) == {}   # no residency box marked
+    for bad in ({"discharge_year": "2018"}, {"study_year": "2018"}, {"children_260_18": "x"},
+                {"aliyah_date": "27/03/2015"}, {"code_023": "-1"}, {"nope": "1"}):
+        with pytest.raises(ValueError):
+            applicable_credits(bad, False)
+
+
+def test_api():
+    body = {"year": 2024, "personal": {"marital_status": "רווק/ה"}, "credits": {"children_260_1_5": "2"}}
+    assert client.post("/api/form135", json=body).status_code == 200
+    assert client.post("/api/form135", json={**body, "credits": {"study_year": "2018"}}).status_code == 422
+    assert {r["code"] for r in client.get("/api/meta").json()["credits"]["children"]} == {"260", "262", "190", "291", "022"}
