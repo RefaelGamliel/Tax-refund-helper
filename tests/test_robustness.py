@@ -223,3 +223,14 @@ def test_employer_name_on_a_scanned_page():
              for y, row in enumerate(rows) for n, t in enumerate(row)]
     page = {"ocr": True, "width": 2480.0, "full_text": " ".join(w["text"] for w in words), "words": words}
     assert GenericForm106Parser().extract_employer_name([page]) == "חברת הדוגמה"
+
+
+def test_employee_name_and_anonymous_comparison(tmp_path):
+    from orchestrator.diagnose import compare
+    a = make_form_106_table(str(tmp_path / "a.pdf"), first="ישראל", last="ישראלי")
+    b = make_form_106_table(str(tmp_path / "b.pdf"), id_number="000000026", first="שרה לאה", last="ישראלי")
+    e = process_file(b).parsed
+    assert (e.employee_first_name, e.employee_last_name) == ("שרה לאה", "ישראלי")
+    text = compare([a, b, a])
+    assert [line.split("id ")[1][0] for line in text.splitlines()] == ["A", "B", "A"]
+    assert "ישראל" not in text and "0000" not in text

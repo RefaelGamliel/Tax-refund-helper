@@ -23,6 +23,8 @@ class EmployerYear:
     employer_name: str = ""
     employer_tax_file: str = ""   # תיק ניכויים
     employee_id: str = ""
+    employee_first_name: str = ""
+    employee_last_name: str = ""
     id_hints: list = field(default_factory=list)   # digits that may be the holder's ID, maybe partial
     tax_year: Optional[int] = None
     issuer: str = "generic"       # payroll vendor module that parsed it

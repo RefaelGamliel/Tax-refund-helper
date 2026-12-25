@@ -127,6 +127,7 @@ class GenericForm106Parser(BaseParser):
         result.tax_year = self.extract_year(pages)
         result.employer_tax_file, result.employee_id = self.extract_ids(pages)
         result.id_hints = self.extract_id_hints(pages, result.employer_tax_file)
+        result.employee_first_name, result.employee_last_name = self.extract_employee_name(pages)
         result.employer_name = self.extract_employer_name(pages)
         if layout:
             result.fields = self.extract_by_layout(layout, pages, source_file, result)
@@ -337,6 +338,29 @@ class GenericForm106Parser(BaseParser):
                     continue
                 return " ".join(w["text"] for w in line)
         return ""
+
+    def extract_employee_name(self, pages):
+        """Table layout: "שם פרטי | שם משפחה | מספר זהות" with the values one row below."""
+        for page in pages:
+            words = page.get("words", [])
+            for title in words:
+                if title["text"].strip(":") != "פרטי":
+                    continue
+                row = sorted((w for w in words if _same_line(title, w)), key=lambda w: -w["bbox"][2])
+                texts = [w["text"].strip(":") for w in row]
+                i = next(k for k, w in enumerate(row) if w is title)
+                if texts[i - 1:i + 3] != ["שם", "פרטי", "שם", "משפחה"] or i + 3 >= len(row):
+                    continue
+                edges = [row[i - 1]["bbox"][2] + 10, row[i + 1]["bbox"][2], row[i + 3]["bbox"][2]]
+                below = sorted((w for w in words if not _same_line(title, w)
+                                and 0 < _center_y(w) - _center_y(title) <= HEADER_GAP), key=_center_y)
+                for first in below:      # the first line that fills both columns
+                    line = sorted((w for w in below if _same_line(first, w)), key=lambda w: -w["bbox"][2])
+                    cells = [" ".join(w["text"] for w in line if left < w["bbox"][2] <= right and not re.search(r"\d", w["text"]))
+                             for right, left in zip(edges, edges[1:])]
+                    if all(cells):
+                        return tuple(cells)
+        return "", ""
 
     def extract_employer_name(self, pages):
         for page in pages:

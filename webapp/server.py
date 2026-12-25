@@ -49,6 +49,7 @@ def employer_json(e: EmployerYear):
     return {
         "source_file": os.path.basename(e.source_file), "employer_name": e.employer_name,
         "employer_tax_file": e.employer_tax_file, "employee_id": e.employee_id,
+        "employee_first_name": e.employee_first_name, "employee_last_name": e.employee_last_name,
         "id_hints": e.id_hints,      # for this computer's page only, to tell the couple's forms apart
         "tax_year": e.tax_year, "issuer": e.issuer, "layout": e.layout,
         "issuer_he": e.layout_he or ISSUERS_HE.get(e.issuer, e.issuer),

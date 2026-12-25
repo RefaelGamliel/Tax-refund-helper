@@ -214,6 +214,7 @@ async function sendDoc(doc, opts = {}) {
     console.error(err);
   }
   autoYear();
+  fillNames();
   renderDocs();
 }
 
@@ -311,7 +312,7 @@ function receiptOwner(r) {
   return ownerByStatus();
 }
 
-// How receipts call each of the couple: by first name, once it is filled
+// How documents call each of the couple: by first name, once it is filled
 const firstName = { filer: () => $("#personalForm [name=first_name]").value.trim(), spouse: () => $("#spouseForm [name=spouse_first_name]").value.trim() };
 const donorLabel = (who) => firstName[who]() || { filer: "שלי", spouse: "של בן/בת הזוג" }[who];
 
@@ -332,7 +333,85 @@ function repeatedReceipts() {
 }
 const unownedReceipts = () => state.receipts.filter((r) => receiptCounts(r) && !receiptOwner(r).owner);
 
+// ---------- the people named on the forms ----------
+// {id, first, last, docs} for every valid ID on a Form 106 or a payslip
+function peopleOnForms() {
+  const people = new Map();
+  for (const e of [...state.employers, ...state.docs.flatMap((d) => d.payslip || [])]) {
+    if (!e.employee_id) continue;
+    const p = people.get(e.employee_id) || { id: e.employee_id, first: "", last: "", docs: 0 };
+    p.docs += 1;
+    p.first ||= e.employee_first_name || "";
+    p.last ||= e.employee_last_name || "";
+    people.set(p.id, p);
+  }
+  return [...people.values()];
+}
+const confirmedIds = () => ({ filer: filerIdIsGuess() ? "" : filerId(), spouse: idValue("#spouseForm [name=spouse_id_number]") });
+const unplacedPeople = () => peopleOnForms().filter((p) => !Object.values(confirmedIds()).includes(p.id));
+
+// A form's printed name is surer than one read from a picture, so it may replace that, but never what the user typed
+function fillNames() {
+  const ids = confirmedIds();
+  for (const p of peopleOnForms())
+    for (const [who, form, prefix] of [["filer", "#personalForm", ""], ["spouse", "#spouseForm", "spouse_"]]) {
+      if (ids[who] !== p.id) continue;
+      for (const [key, value] of [["first_name", p.first], ["last_name", p.last]]) {
+        const input = $(form).elements[prefix + key];
+        if (value && (!input.value || input.value === input.dataset.auto)) input.value = input.dataset.auto = value;
+      }
+    }
+  renderCouple();
+}
+
+function placePerson(person, who) {
+  const others = unplacedPeople().filter((p) => p.id !== person.id);
+  const put = (p, side) => { $(side === "filer" ? "#personalForm [name=id_number]" : "#spouseForm [name=spouse_id_number]").value = p.id; };
+  if (filerIdIsGuess()) $("#personalForm [name=id_number]").value = "";
+  state.autoId = "";
+  put(person, who);
+  const otherSide = who === "filer" ? "spouse" : "filer";
+  if (others.length === 1 && !confirmedIds()[otherSide]) put(others[0], otherSide);
+  fillNames();
+  renderDocs();
+}
+
+// Asked once for all the forms, instead of on each of them
+function peopleCard() {
+  const people = unplacedPeople();
+  if (!people.length || ownerByStatus().by === "single") return "";
+  const card = document.createElement("section");
+  card.className = "doc-group people";
+  card.innerHTML = `<h3>${people.length > 1 ? "מי בן הזוג הרשום (מגיש הבקשה)?" : "מי זה?"}</h3>
+    <p class="muted small empty">האנשים האלה מופיעים בטפסים. בחירה אחת תשייך את כל המסמכים שלהם.</p>`;
+  const open = confirmedIds();
+  for (const p of people) {
+    const row = document.createElement("div");
+    row.className = "person";
+    row.innerHTML = `<div><b>${esc(`${p.first} ${p.last}`.trim() || "שם לא נקרא")}</b>
+      <span class="muted small">מספר זהות שמסתיים ב-${p.id.slice(-4)} · ${p.docs === 1 ? "מסמך אחד" : `${p.docs} מסמכים`}</span></div>`;
+    for (const [who, text] of [["filer", "בן הזוג הרשום"], ["spouse", "בן/בת הזוג"]]) {
+      if (open[who]) continue;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn";
+      b.textContent = text;
+      b.onclick = () => placePerson(p, who);
+      row.append(b);
+    }
+    if (open.filer && open.spouse)
+      row.insertAdjacentHTML("beforeend", `<span class="small">המספר לא תואם לאף אחד מכם. בדקו את מספרי הזהות בשלב "פרטים אישיים".</span>`);
+    card.append(row);
+  }
+  return card;
+}
+
 function chooseOwner(emp, owner) {
+  setOwner(emp, owner);
+  fillNames();
+}
+
+function setOwner(emp, owner) {
   emp.owner = owner;
   if (!owner || !emp.employee_id) return;
   const mine = $("#personalForm [name=id_number]");
@@ -364,7 +443,7 @@ function prefill(form, values, prefix = "") {
   let count = 0;
   for (const [key, value] of Object.entries(values)) {
     const input = form.elements[prefix + key];
-    if (value && input && !input.value) { input.value = value; count++; }
+    if (value && input && !input.value) { input.value = input.dataset.auto = value; count++; }
   }
   return count;
 }
@@ -406,7 +485,7 @@ function applyAppendix(doc, a) {
   $("#spouseSection").hidden = !isMarried();
   syncChildren();
   syncChecks();
-  renderCouple();
+  fillNames();
 }
 
 function removeDoc(id) {
@@ -437,7 +516,9 @@ function docOwner(d) {
       : owner ? ` · ${donorLabel(owner)}` : " · עוד לא ידוע על שם מי הקבלה";
   }
   const emp = state.employers.find((e) => e.docId === d.id);
-  return emp ? { filer: " · שלי", spouse: " · של בן/בת הזוג", "": " · עוד לא ידוע של מי הטופס" }[ownerOf(emp).owner] : "";
+  if (!emp) return "";
+  const { owner } = ownerOf(emp);
+  return owner ? ` · ${donorLabel(owner)}` : " · עוד לא ידוע של מי הטופס";
 }
 
 // Areas of the documents step. "empty" is shown when the area has no document;
@@ -456,6 +537,7 @@ function renderDocs() {
   $("#noDocsHint").hidden = state.docs.length > 0;
   box.innerHTML = "";
   if (!state.docs.length) return;
+  box.append(peopleCard());
   const other = { title: "מסמכים אחרים וקבצים שלא נקראו" };
   for (const g of [...DOC_GROUPS, other]) {
     const docs = state.docs.filter((d) => (groupOf(d) || other) === g);
@@ -477,9 +559,8 @@ const docOwnerKey = (d) => (ownedPart(d) ? ownerOf(ownedPart(d)).owner : d.doc_t
 
 // One area for each spouse, and one for documents still waiting for a choice
 function ownerAreas(group, docs) {
-  const name = (sel) => { const v = $(sel).value.trim(); return v ? ` (${esc(v)})` : ""; };
-  return [["filer", `שלי${name("#personalForm [name=first_name]")}`],
-          ["spouse", `של בן/בת הזוג${name("#spouseForm [name=spouse_first_name]")}`],
+  const title = (who, role) => (firstName[who]() ? `${esc(firstName[who]())} <span class="count">${role}</span>` : donorLabel(who));
+  return [["filer", title("filer", "בן הזוג הרשום")], ["spouse", title("spouse", "בן/בת הזוג")],
           ["", "עוד לא ידוע של מי. צריך לבחור"]].map(([key, title]) => {
     const own = docs.filter((d) => docOwnerKey(d) === key);
     if (!own.length && !key) return "";
@@ -523,7 +604,7 @@ function docItems(docs) {
     if (ownedPart(d) && ownerByStatus().by !== "single") {
       const owner = document.createElement("select");
       owner.setAttribute("aria-label", `של מי המסמך ${d.name}`);
-      owner.innerHTML = `<option value="">של מי המסמך?</option><option value="filer">שלי</option><option value="spouse">של בן/בת הזוג</option>`;
+      owner.innerHTML = `<option value="">של מי המסמך?</option><option value="filer">${esc(donorLabel("filer"))}</option><option value="spouse">${esc(donorLabel("spouse"))}</option>`;
       owner.value = docOwnerKey(d);
       owner.onchange = () => { chooseOwner(ownedPart(d), owner.value); renderDocs(); };
       li.querySelector(".info").appendChild(owner);
@@ -597,7 +678,7 @@ function renderIncome() {
     const owner = document.createElement("select");
     owner.setAttribute("aria-label", "של מי המעסיק");
     owner.style.width = "auto";
-    owner.innerHTML = `<option value="">של מי הטופס?</option><option value="filer">המעסיק שלי</option><option value="spouse">המעסיק של בן/בת הזוג</option>`;
+    owner.innerHTML = `<option value="">של מי הטופס?</option>${["filer", "spouse"].map((w) => `<option value="${w}">${firstName[w]() ? `המעסיק של ${esc(firstName[w]())}` : w === "filer" ? "המעסיק שלי" : "המעסיק של בן/בת הזוג"}</option>`).join("")}`;
     const who = ownerOf(emp);
     owner.value = who.owner;
     owner.classList.toggle("invalid", !who.owner && hasAmounts(emp));
@@ -687,7 +768,7 @@ function incomeTotals() {
 function renderIncomeTotals() {
   const t = incomeTotals();
   $("#incomeTotals").innerHTML = `
-    <div class="tile"><div class="label">סך הכנסה ממשכורת</div><div class="value">${fmt(t.income)}</div>${t.spouse ? `<div class="label">שלי ${fmt(t.filer)} · של בן/בת הזוג ${fmt(t.spouse)}</div>` : ""}</div>
+    <div class="tile"><div class="label">סך הכנסה ממשכורת</div><div class="value">${fmt(t.income)}</div>${t.spouse ? `<div class="label">${esc(donorLabel("filer"))} ${fmt(t.filer)} · ${esc(donorLabel("spouse"))} ${fmt(t.spouse)}</div>` : ""}</div>
     <div class="tile"><div class="label">סך מס שנוכה</div><div class="value">${fmt(t.tax)}</div></div>
     <div class="tile"><div class="label">מעסיקים בשנת ${state.year}</div><div class="value">${t.count}</div></div>`;
 }
@@ -1094,6 +1175,7 @@ for (const idInput of $$("[name=id_number], [name=spouse_id_number]")) {
     const bad = v && !validIsraeliId(v);
     idInput.classList.toggle("invalid", !!bad);
     $(".err", idInput.parentElement).textContent = bad ? "מספר תעודת הזהות אינו תקין" : "";
+    fillNames();
   });
 }
 $("#personalForm").elements.marital_status.addEventListener("change", () => {

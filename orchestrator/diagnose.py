@@ -173,18 +173,45 @@ def report(path, password=None, forced_type=None):
     return "\n".join(out)
 
 
+def compare(paths) -> str:
+    """Whose documents are these? Every ID and name becomes a letter, the same letter for the same value."""
+    seen = {"id": {}, "name": {}}
+
+    def letter(kind, value):
+        value = str(value or "").strip()
+        return seen[kind].setdefault(value, chr(ord("A") + len(seen[kind]))) if value else "-"
+
+    out = []
+    for n, path in enumerate(paths, 1):
+        doc = process_file(path, display_name="")
+        e = doc.parsed
+        line = f"{n}. {doc.doc_type}"
+        if doc.doc_type == dc.FORM_106 and e:
+            others = [letter("id", h.zfill(9)) for h in e.id_hints if h.zfill(9) != e.employee_id]
+            line += (f": holder id {letter('id', e.employee_id)}, first name {letter('name', e.employee_first_name)}, "
+                     f"last name {letter('name', e.employee_last_name)}, other id-like numbers {others}")
+        elif doc.doc_type == dc.ID_APPENDIX and e:
+            for who, p in (("holder", e.personal), ("spouse", e.spouse)):
+                line += (f"; {who}: id {letter('id', p.get('id_number'))} (checksum {israeli_id_valid(p.get('id_number', ''))}), "
+                         f"first name {letter('name', p.get('first_name'))}, last name {letter('name', p.get('last_name'))}")
+        out.append(line)
+    return "\n".join(out)
+
+
 def mask_label(label):
     return " ".join(mask(t) for t in label.split())
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Anonymized diagnostics for a document")
-    ap.add_argument("file")
+    ap.add_argument("file", nargs="+", help="several files: only compare whose they are")
     ap.add_argument("--password", default=None)
     ap.add_argument("--out", default=None, help="output file (default: diagnose_<name>.txt)")
     args = ap.parse_args(argv)
-    text = report(args.file, args.password)
-    out = args.out or f"diagnose_{os.path.splitext(os.path.basename(args.file))[0]}.txt"
+    several = len(args.file) > 1
+    text = compare(args.file) if several else report(args.file[0], args.password)
+    name = "compare" if several else os.path.splitext(os.path.basename(args.file[0]))[0]
+    out = args.out or f"diagnose_{name}.txt"
     with open(out, "w", encoding="utf-8") as f:
         f.write(text)
     print(f"Saved anonymized report to {out} — review it before sharing.")

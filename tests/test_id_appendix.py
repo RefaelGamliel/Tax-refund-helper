@@ -120,3 +120,21 @@ def test_diagnosis_is_anonymous(tmp_path):
     assert "children with a birth date: 3" in text
     for secret in ("ישראלי", "רבקה", "דוגמית", "אברהם", "000000018", "1985", "2017", "12/12", "1234567", "נשוי", "הדוגמה"):
         assert secret not in text, secret
+
+
+def test_digital_appendix_with_spoiled_labels_and_id(tmp_path):
+    """Seen on real scans: a misread digit in the holder's ID, words of the spouse's label swapped, a spoiled surname label."""
+    page = process_file(make_digital_id_appendix(str(tmp_path / "s.pdf"))).pages[0]
+    for w in page["words"]:
+        y = w["bbox"][1]
+        if w["text"] == "0000001":
+            w["text"] = "0000007"
+        if w["text"] == "המשפחה" and w["bbox"][2] > 400 and y < 300:
+            w["text"] = "המטפחה"
+        if w["text"] == "של" and w["bbox"][2] < 300 and y < 300:
+            w["text"] = "."
+    from form135_builder.id_appendix_parser import parse_id_appendix
+    page["reread"] = lambda area: ["0 0000001 8", "000000018", "0 0000007 8"]
+    a = parse_id_appendix([page], "s.pdf")
+    assert a.personal["id_number"] == "000000018" and a.spouse["id_number"] == "000000026"
+    assert (a.personal["last_name"], a.personal["first_name"]) == ("ישראלי", "ישראל")

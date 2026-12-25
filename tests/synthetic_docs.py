@@ -79,7 +79,7 @@ def make_official_106(path, blank, year=2024, amounts=None):
     return path
 
 
-def make_form_106_table(path, year=2019, id_number="00000018"):
+def make_form_106_table(path, year=2019, id_number="00000018", first="פלוני", last="אלמוני"):
     """Income appendix style: details in tables (header row, values below it) and
     codes in parentheses. The ID has 8 digits (no leading zero)."""
     c = _canvas(path)
@@ -93,8 +93,9 @@ def make_form_106_table(path, year=2019, id_number="00000018"):
     right(317, 726, "שם משפחה")
     right(215, 726, "מספר דרכון / זהות")
     right(104, 726, "חבר קיבוץ")
-    right(427, 707, "פלוני")
-    right(292, 707, "אלמוני")
+    right(427, 707, first)
+    right(292, 707, last)
+    right(555, 716, "פרטי/העובד")        # a side title between the two rows
     c.drawRightString(199, 707, id_number)
     right(87, 707, "לא")
     right(554, 675, "פרטי המעביד")
