@@ -114,7 +114,7 @@ input[dir="ltr"] { text-align: right; }
 
 .credits td .hint { display: block; }
 .credits td .code { color: var(--muted); font-size: .8rem; }
-.credits td input { max-width: 170px; }
+.credits td input, .credits td select { max-width: 170px; }
 .amount-group { border-top: 1px solid var(--line); padding: 10px 0; }
 .amount-group summary { cursor: pointer; font-weight: 600; }
 .child-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 6px 0; }

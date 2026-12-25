@@ -44,7 +44,14 @@ def test_amount_rules():
 def test_locality_rules():
     ok = {"locality": "יישוב", "locality_from": "2020-01-01", "locality_to": "2020-12-31"}
     assert applicable_credits(ok, False, tax_year=2020) == ok
-    for change in ({"locality": ""}, {"locality_from": "2019-12-31"}, {"locality_to": ""},
+    for period in (("2015-03-01", "2024-08-31"), ("2020-06-01", "2021-07-01"), ("2018-01-01", "2020-01-01")):
+        longer = {**ok, "locality_from": period[0], "locality_to": period[1]}
+        assert applicable_credits(longer, False, tax_year=2020) == longer      # printed as they really were
+    still_there = {k: v for k, v in ok.items() if k != "locality_to"}
+    assert applicable_credits(still_there, False, tax_year=2020) == still_there
+    for change in ({"locality": ""}, {"locality_from": ""}, {"locality_from": "2021-01-01", "locality_to": ""},
+                   {"locality_from": "2018-01-01", "locality_to": "2019-12-31"},
+                   {"locality_from": "2021-01-01", "locality_to": "2021-12-31"},
                    {"locality_from": "2020-06-01", "locality_to": "2020-05-01"}):
         with pytest.raises(ValueError):
             applicable_credits({**ok, **change}, False, tax_year=2020)
@@ -55,7 +62,7 @@ BODY = {"year": 2020, "personal": {"marital_status": "נשוי/אה", "address":
                       {"employer_name": "THEIRS", "owner": "spouse",
                        "fields": {"taxable_income": 70000, "tax_withheld": 4000, "life_insurance": 300}}],
         "credits": {"locality": "Galil", "locality_from": "2020-01-01", "locality_to": "2020-06-25",
-                    "security_income": "54321"}}
+                    "security_income": "54321", "security_months": "6"}}
 
 
 def test_spouse_employer_goes_to_the_spouse_column():
@@ -84,7 +91,10 @@ def test_salary_tax_is_not_repeated_as_other_withholding(monkeypatch):
     codes = sent["args"][1]
     assert codes["042"] == 13000 and "040" not in codes
     assert codes["158"] == 100000 and codes["172"] == 70000 and codes["081"] == 300
-    assert "Galil" not in repr(sent) and any("Galil" in m for m in r["manual"])   # the locality is not sent
+    wizards = sent["args"][4]["wizards"]      # the couple's locality is filled for both
+    assert [w["open"] for w in wizards] == ["showWizardYeshuvim('BZR')", "showWizardYeshuvim('BZ')"]
+    assert ("choose", "#ddlYesuvim", "Galil") in wizards[0]["steps"] and ("fill", "#txtBit2", "54321") in wizards[0]["steps"]
+    assert r["manual"] == [] and "Example 1" not in repr(sent) and "Town" not in repr(sent)     # not the home address
     words = _words(client.post("/api/form135", json=BODY).content, 1)
     assert sum(w["text"] == "13,000" for w in words) == 1
     client.post("/api/simulator", json={**BODY, "amounts": {"040": 500}})

@@ -555,11 +555,7 @@ function creditErrors() {
   const errors = [];
   for (const i of creditInputs()) {
     const v = values[i.key];
-    if (!v || i.type === "text") continue;
-    if (i.type === "tax_date") {
-      if (Number(v.slice(0, 4)) !== state.year) errors.push(`${i.label}: התאריך צריך להיות בשנת ${state.year}`);
-      continue;
-    }
+    if (!v || i.type === "text" || i.type === "choice") continue;
     const n = Number(i.type === "date" ? v.slice(0, 4) : v);
     const [min, max] = i.type === "number" ? [i.min, i.max] : [first_year, last_year];
     if (!Number.isInteger(n) || n < min || n > max) errors.push(`${i.label}: הערך צריך להיות בין ${min} ל-${max}`);
@@ -571,8 +567,15 @@ function creditErrors() {
       const empty = keys.filter((k) => !values[k]);
       if (labels[keys[0]] && empty.length && empty.length < keys.length) errors.push(`חסר: ${empty.map((k) => labels[k]).join(", ")}`);
     }
-  for (const [from, to] of periods)
-    if (values[from] && values[to] && values[from] > values[to]) errors.push(`${labels[from]}: התאריך מאוחר מתאריך הסיום`);
+  for (const [from, to] of periods) {
+    if (values[to] && !values[from]) errors.push(`חסר: ${labels[from]}`);
+    if (values[from]) {
+      if (!values[to]) { if (Number(values[from].slice(0, 4)) > state.year) errors.push(`${labels[from]}: אחרי שנת ${state.year}`); }
+      else if (values[from] > values[to]) errors.push(`${labels[from]}: התאריך מאוחר מתאריך הסיום`);
+      else if (Number(values[from].slice(0, 4)) > state.year || Number(values[to].slice(0, 4)) < state.year)
+        errors.push(`${labels[from]}: התקופה לא כוללת אף יום בשנת ${state.year}`);
+    }
+  }
   return errors;
 }
 
@@ -584,9 +587,10 @@ function renderCredits() {
   const cell = (key, codeText) => {
     const i = visible.get(key);
     if (!i) return "<td></td>";
+    if (i.type === "choice")
+      return `<td><select name="${key}" aria-label="${esc(i.label)}"><option value="">בחירה</option>${i.options.map((o) => `<option value="${o.value}" ${state.credits[key] === o.value ? "selected" : ""}>${esc(o.he)}</option>`).join("")}</select></td>`;
     const attrs = i.type === "date" ? 'type="date"'
-      : i.type === "tax_date" ? `type="date" min="${state.year}-01-01" max="${state.year}-12-31"`
-      : i.type === "text" ? `type="text" maxlength="${i.max}"`
+      : i.type === "text" ? `type="text" maxlength="${i.max}" list="localities"`
       : `type="number" step="1" min="${i.type === "year" ? first_year : i.min}" max="${i.type === "year" ? last_year : i.max}"`;
     return `<td><input ${attrs} name="${key}" aria-label="${esc(i.label)}" value="${esc(state.credits[key] || "")}">${code(codeText)}</td>`;
   };
@@ -893,7 +897,8 @@ async function pollSimulator() {
   if (live) {
     const list = (title, items) => (items?.length ? `<div>${title}</div><ul class="steps-list">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
     simNote(live + (r.status !== "filled" ? "" :
-      list('את אלה צריך להשלים שם בלחיצה על "למילוי", כי האתר שואל עליהם שאלות נוספות:', simManual) +
+      list("כך חישב האתר את הפרטים שמולאו באשפים שלו:", r.notes) +
+      list("את אלה צריך להשלים שם:", simManual) +
       list("את אלה לא הצלחנו למלא. בדקו אותם באתר:", r.missing)));
     return setTimeout(pollSimulator, 1500);
   }
@@ -917,6 +922,7 @@ async function pollSimulator() {
 // ---------- init ----------
 (async function init() {
   state.meta = await (await fetch("/api/meta")).json();
+  $("#localities").innerHTML = state.meta.localities.map((n) => `<option value="${esc(n)}">`).join("");
   renderChecks();
   autoYear();
   go(1);

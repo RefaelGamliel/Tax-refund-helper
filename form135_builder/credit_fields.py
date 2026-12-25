@@ -6,6 +6,7 @@
 # They are printed on the form and sent to the official simulator
 # (simulator/details.py); the refund estimate does not use them.
 import datetime
+import os
 
 # The finest split any tax year needs. The form and each year of the simulator
 # use wider columns, summed from these.
@@ -32,9 +33,10 @@ RESIDENCY_CHECKS = ["new_immigrant", "veteran_returning", "returning_foreign_rel
 ROWS = [
     {"he": "תאריך הגעה לישראל (חלק א' בטופס)", "type": "date", "keys": ["arrival_date", "spouse_arrival_date"],
      "requires_any": RESIDENCY_CHECKS},
-    {"he": "עולה חדש: תאריך העלייה", "type": "date", "keys": ["aliyah_date", "spouse_aliyah_date"]},
+    {"he": "עולה חדש: תאריך העלייה", "type": "date", "keys": ["aliyah_date", "spouse_aliyah_date"],
+     "hint": "למי שיש תעודת עולה"},
     {"he": "תושב חוזר \"מוטב\": תאריך החזרה", "type": "date", "keys": ["return_date", "spouse_return_date"],
-     "codes": ["295", "296"]},
+     "codes": ["295", "296"], "hint": "למי שיש תעודת תושב חוזר"},
     {"he": "ילדים נטולי יכולת: מספר הילדים", "type": "number", "min": 1, "max": 20, "keys": ["code_023", "code_131"],
      "codes": ["023", "131"], "hint": "נדרשת תעודה רפואית (טופס 127)"},
     {"he": "שחרור משירות סדיר: חודש", "type": "number", "min": 1, "max": 12,
@@ -48,6 +50,11 @@ ROWS = [
      "codes": ["181", "182"], "hint": "יש לצרף טופס 119"},
     {"he": "תואר או לימודי מקצוע: קוד מטופס 119", "type": "number", "min": 1, "max": 99,
      "keys": ["study_code", "spouse_study_code"], "codes": ["181", "182"]},
+    {"he": "תואר או לימודי מקצוע: סוג", "type": "choice", "keys": ["study_degree", "spouse_study_degree"],
+     "simulator_only": True, "hint": "לסימולטור בלבד",
+     "options": [{"value": "1", "he": "תואר ראשון"}, {"value": "2", "he": "תואר שני"},
+                 {"value": "3", "he": "תואר שלישי ברפואה"}, {"value": "4", "he": "תואר שלישי ישיר"},
+                 {"value": "5", "he": "תעודת הוראה"}, {"value": "6", "he": "תעודת מקצוע"}]},
     {"he": "שנת סיום ההתמחות", "type": "year", "keys": ["residency_year", "spouse_residency_year"],
      "codes": ["181", "182"], "hint": "רק אם הייתה התמחות"},
     {"he": "דחיית נקודת זיכוי לשנה הבאה: מספר הילדים שנולדו בשנת המס", "type": "number", "min": 1, "max": 9,
@@ -61,18 +68,23 @@ ROWS = [
 LOCALITY_ROWS = [
     {"he": "יישוב מזכה שגרתי בו (אני ובן/בת זוגי)", "type": "text", "max": 40, "keys": ["locality"],
      "hint": "יש לצרף טופס 1312א מהרשות המקומית. אין זיכוי חייל משוחרר נוסף על זיכוי יישוב באותה תקופה"},
-    {"he": "גרתי ביישוב מתאריך", "type": "tax_date", "keys": ["locality_from"]},
-    {"he": "גרתי ביישוב עד תאריך", "type": "tax_date", "keys": ["locality_to"]},
+    {"he": "גרתי ביישוב מתאריך", "type": "date", "keys": ["locality_from"],
+     "hint": "התאריכים האמיתיים, גם אם הם לפני שנת המס או אחריה"},
+    {"he": "גרתי ביישוב עד תאריך", "type": "date", "keys": ["locality_to"],
+     "hint": "אם אתם עדיין גרים שם, השאירו ריק"},
     {"he": "יישוב מזכה אחר שעברתי אליו במהלך השנה", "type": "text", "max": 40, "keys": ["locality_2"]},
-    {"he": "ביישוב האחר מתאריך", "type": "tax_date", "keys": ["locality_from_2"]},
-    {"he": "ביישוב האחר עד תאריך", "type": "tax_date", "keys": ["locality_to_2"]},
+    {"he": "ביישוב האחר מתאריך", "type": "date", "keys": ["locality_from_2"]},
+    {"he": "ביישוב האחר עד תאריך", "type": "date", "keys": ["locality_to_2"]},
     {"he": "תוספת פעילות רמה א של כוחות הביטחון: ההכנסה בש\"ח", "type": "number", "min": 1, "max": 9_999_999,
      "keys": ["security_income"]},
+    {"he": "מספר החודשים בתוספת פעילות רמה א", "type": "number", "min": 1, "max": 12, "keys": ["security_months"],
+     "simulator_only": True, "hint": "לסימולטור בלבד"},
 ]
+# Residence may start before the tax year and end after it, but must touch it
 PERIODS = [("locality_from", "locality_to"), ("locality_from_2", "locality_to_2")]
 
 # Details that are meaningless without each other
-TOGETHER = [("locality", "locality_from", "locality_to"), ("locality_2", "locality_from_2", "locality_to_2"),
+TOGETHER = [("locality", "locality_from"), ("locality_2", "locality_from_2"),
             ("discharge_month", "discharge_year", "service_months"), ("study_year", "study_code")]
 
 FIRST_YEAR = 1950
@@ -92,13 +104,12 @@ def _specs():
 SPECS = _specs()
 
 
-def _check(key, value, spec, tax_year):
+def _check(key, value, spec):
     try:
         if spec["type"] == "text":
             ok = len(value) <= spec["max"] and value.isprintable()
-        elif spec["type"] == "tax_date":
-            year = datetime.date.fromisoformat(value).year
-            ok = tax_year is None or year == tax_year
+        elif spec["type"] == "choice":
+            ok = value in {o["value"] for o in spec["options"]}
         elif spec["type"] == "date":
             ok = FIRST_YEAR <= datetime.date.fromisoformat(value).year <= datetime.date.today().year
         elif spec["type"] == "year":
@@ -124,7 +135,7 @@ def applicable_credits(values, married, checks=(), tax_year=None) -> dict:
             continue
         if "requires_any" in spec and not set(spec["requires_any"]) & set(checks):
             continue
-        _check(key, value, spec, tax_year)
+        _check(key, value, spec)
         out[key] = value
     for group in TOGETHER:
         for prefix in ("", "spouse_"):
@@ -132,8 +143,15 @@ def applicable_credits(values, married, checks=(), tax_year=None) -> dict:
             if any(present) and not all(present):
                 raise ValueError(f"incomplete details: {', '.join(prefix + k for k in group)}")
     for start, end in PERIODS:
-        if start in out and out[start] > out[end]:
+        if end in out and start not in out:
+            raise ValueError(f"incomplete details: {start}")
+        if start not in out:
+            continue
+        last = out.get(end, "9999")          # empty: still living there
+        if out[start] > last:
             raise ValueError(f"{start} is after {end}")
+        if tax_year and not int(out[start][:4]) <= tax_year <= int(last[:4]):
+            raise ValueError(f"{start} to {end} is outside {tax_year}")
     return out
 
 
@@ -143,13 +161,19 @@ def sum_ages(credits, code, ages) -> int:
 
 def form_values(credits) -> dict:
     """The details as Form 135 prints them: children summed into its four columns."""
-    out = {k: v for k, v in credits.items() if not k.startswith("children_")}
+    out = {k: v for k, v in credits.items() if not k.startswith("children_") and not SPECS[k].get("simulator_only")}
     for row in CHILD_ROWS:
         for column, ages in FORM_COLUMNS.items():
             total = sum_ages(credits, row["code"], ages)
             if total:
                 out[f"children_{row['code']}_{column}"] = str(total)
     return out
+
+
+def localities() -> list:
+    """Names on the simulator's list for 2019 on. Whether one gives a credit in a given year is decided there."""
+    with open(os.path.join(os.path.dirname(__file__), "localities.txt"), encoding="utf-8") as f:
+        return f.read().split("\n")[:-1]
 
 
 def meta():

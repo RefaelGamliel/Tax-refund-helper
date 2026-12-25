@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from form135_builder.amount_fields import GROUPS as AMOUNT_GROUPS
 from form135_builder.checkboxes import GROUPS as CHECKBOX_GROUPS, applicable_checks
 from form135_builder.codes import FIELDS_106
-from form135_builder.credit_fields import applicable_credits, meta as credit_meta
+from form135_builder.credit_fields import applicable_credits, localities, meta as credit_meta
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.official_form import render_official
 from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
@@ -70,7 +70,7 @@ def meta():
         "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
         "checkboxes": CHECKBOX_GROUPS,
         "credits": credit_meta(),
-        "amounts": AMOUNT_GROUPS,
+        "amounts": AMOUNT_GROUPS, "localities": localities(),
         "base_credit_points": RESIDENT_BASE_CREDIT_POINTS,
     }
 
@@ -214,7 +214,8 @@ def form135(req: CalcIn):
 def open_official_simulator(req: CalcIn):
     """Opens the Tax Authority simulator in a browser window on this computer, pre-filled.
     Sent to the site: amounts by code, marital status, sex, birth year/month and the credit-point
-    details listed in simulator/details.py. No names, ID numbers, contact or bank details."""
+    details listed in simulator/details.py and wizards.py, the tax-benefit locality included.
+    No names, ID numbers, contact, home address or bank details."""
     from simulator import official
     from simulator.details import build_details, manual_reminders
     employers, s, est, _ = _build(req)
@@ -234,7 +235,7 @@ def open_official_simulator(req: CalcIn):
     if not _playwright_available():
         return {"started": False, "error": "playwright_missing", "python": sys.executable}
     started = official.start_in_background(req.year, codes, married, official.people_from_personal(req.personal),
-                                           build_details(checks, credits))
+                                           build_details(checks, credits, bool(married), codes))
     return {"started": started, "codes": sorted(codes), "manual": manual_reminders(credits), "url": official.simulator_url(req.year)}
 
 

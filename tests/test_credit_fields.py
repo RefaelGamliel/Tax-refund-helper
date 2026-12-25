@@ -23,7 +23,7 @@ def _chars(credits, status, checks=(), year=2019):
 @pytest.mark.parametrize("year", available_templates())
 def test_every_field_has_a_position(year):
     children = {f"children_{r['code']}_{c}" for r in CHILD_ROWS for c in FORM_COLUMNS}
-    others = {k for k in SPECS if not k.startswith("children_")}
+    others = {k for k, s in SPECS.items() if not k.startswith("children_") and not s.get("simulator_only")}
     assert set(load_layout(year)["credit_fields"]) == children | others
 
 
@@ -37,8 +37,8 @@ def test_values_are_printed_at_their_positions(year):
     spots = load_layout(year)["credit_fields"]
     values = {}
     for n, (key, spec) in enumerate(SPECS.items()):
-        if spec["who"] != "single" and spec["type"] not in ("text", "tax_date"):    # tested in test_form_fields
-            values[key] = {"date": "2015-03-27", "year": "2018"}.get(spec["type"], str(n % 3 + 1))
+        if spec["who"] != "single" and not key.startswith("locality"):    # tested in test_form_fields
+            values[key] = {"date": "2015-03-27", "year": "2018", "choice": "1"}.get(spec["type"], str(n % 3 + 1))
     chars = _chars(values, "נשוי/אה", ["new_immigrant"], year)
 
     def digits(page, x, y, reach):

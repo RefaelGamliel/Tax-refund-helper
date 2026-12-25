@@ -126,13 +126,27 @@ def test_fill_people_on_saved_page():
 
 
 def test_only_listed_details_are_sent():
+    from form135_builder.credit_fields import SPECS
     from simulator.details import build_details, manual_reminders
     credits = {"children_260_3": "1", "code_023": "1", "aliyah_date": "2015-03-27", "study_year": "2018",
                "spouse_study_year": "2016"}
     d = build_details(["income_own", "internet_income", "notify_email", "code_029", "blind_filer"], credits)
-    assert d == {"checks": ["blind_filer", "code_029"], "fields": {"code_023": "1"}, "children": {"children_260_3": "1"}}
-    reminders = manual_reminders(credits)
-    assert len(reminders) == 3 and "27/03/2015" in reminders[0]
+    assert d == {"checks": ["blind_filer", "code_029"], "fields": {"code_023": "1"}, "children": {"children_260_3": "1"},
+                 "postponed": {}, "wizards": [{"he": "עולה חדש", "open": "showWizard044_088('044')", "page": "044_088",
+                                               "steps": [("check", "#rblYes", ""), ("fill", "#txtTarAliya", "27/03/2015")]}]}
+    assert len(manual_reminders(credits)) == 3        # freezing, and the kind of degree of each spouse
+    assert build_details([], {"code_361": "1", "code_361_previous": "2"})["postponed"] == {"361": "21"}
+    degree = build_details([], {"study_year": "2018", "study_degree": "2", "residency_year": "2020"})["wizards"][0]["steps"]
+    assert degree == [("check", "#chbToar2", ""), ("fill", "#txtDateToar2", "2018"),
+                      ("check", "#chbToar7", ""), ("fill", "#txtDateToar7", "2020")]
+    # everything that affects the calculation is sent; these don't, or the site has no field for them
+    full = {k: {"date": "2015-03-27", "text": "אילת", "choice": "1", "year": "2018"}.get(s["type"], "3") for k, s in SPECS.items()}
+    del full["locality_2"], full["locality_from_2"], full["locality_to_2"]       # the security forces take the second place
+    sent = repr(build_details([], full, married=True))
+    assert any("תפוסים" in r for r in manual_reminders({**full, "locality_2": "ערד"}))
+    unsent = {k for k in full if repr(build_details([], {**full, k: {"3": "4", "אילת": "ערד", "1": "2", "2018": "2017",
+              "2015-03-27": "2016-01-01"}[full[k]]}, married=True)) == sent}
+    assert unsent == {"arrival_date", "spouse_arrival_date", "study_code", "spouse_study_code"}
 
 
 def test_api_sends_details_without_identifying_data(monkeypatch):
@@ -219,4 +233,32 @@ def test_year_is_chosen_from_the_list_on_the_main_page():
         assert _open_year_from_main(page, 2022)
         page.wait_for_selector("#txt158")
         assert page.url.endswith("DochSchirim22.aspx")
+        browser.close()
+
+
+WIZARD = """<select id=ddlYesuvim><option>-<option>אביבים<option>בית שאן</select><input id=txtDateFrom>
+  <input id=txtErr><input id=txtPer>
+  <img id=btnBitul alt=x onclick="parent.done('')">
+  <img id=btnHaba alt=n onclick="if (txtDateFrom.value) { txtPer.value='12% ' + ddlYesuvim.value; btnIshur.style.display='block' } else txtErr.value='no date'">
+  <img id=btnIshur alt=o style="display:none" onclick="parent.done(ddlYesuvim.value + txtDateFrom.value)">"""
+
+
+def test_wizards_are_completed_or_cancelled_and_reported():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from simulator.wizards import build_wizards, run_wizards
+    main = """<p id=out></p><script>function showWizardYeshuvim(x) { let f = document.createElement('iframe');
+      f.src = '/Wizard/frmWizardYeshuvim.aspx'; f.width = 500; document.body.append(f) }
+      function done(v) { out.textContent = v; document.querySelector('iframe').remove() }</script>"""
+    with sync_api.sync_playwright() as p:
+        browser = _launch_browser(p)
+        page = browser.new_page()
+        page.route("https://sim.test/**", lambda r: r.fulfill(content_type="text/html; charset=utf-8",
+                                                             body=WIZARD if "Wizard" in r.request.url else main))
+        page.goto("https://sim.test/main")
+        wizards = build_wizards({"locality": "בית-שאן", "locality_from": "2017-03-01"}, False)
+        assert run_wizards(page, wizards) == (["יישוב מזכה: 12% בית שאן"], [])
+        assert page.inner_text("#out") == "בית שאן01/03/2017"
+        done, problems = run_wizards(page, build_wizards({"locality": "אין כזה", "locality_from": "2017-03-01"}, False))
+        assert done == [] and "לא נמצא" in problems[0]
+        assert page.locator("iframe").count() == 0 and page.inner_text("#out") == ""
         browser.close()

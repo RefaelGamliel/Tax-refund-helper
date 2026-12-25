@@ -134,7 +134,7 @@ def _fill_people(page, people: dict):
 
 
 def fill_page(page, codes: dict, married: bool | None, year: int | None = None, wait_ms: int = 300_000, stop=None,
-              people: dict | None = None, details: dict | None = None):
+              people: dict | None = None, details: dict | None = None, notes: list | None = None):
     """Fill an already-open simulator page. Waits (up to wait_ms) for the form to appear,
     so the user can navigate through the site's menu if the direct link redirects."""
     if not _wait(page, stop, lambda: page.locator("#txt158").count() > 0, wait_ms / 1000):
@@ -157,7 +157,9 @@ def fill_page(page, codes: dict, married: bool | None, year: int | None = None, 
             continue
         page.dispatch_event(sel, "blur")
         filled.append(code)
-    missing += fill_details(page, details)
+    missing += fill_details(page, details, notes)
+    # an amount that only a wizard may write (Eilat) is not missing once the wizard wrote it
+    missing = [c for c in missing if not (c in codes and page.locator(f"#txt{c}").count() and page.input_value(f"#txt{c}"))]
     if filled:
         page.locator(f"#txt{filled[0]}").scroll_into_view_if_needed()
     return filled, missing
@@ -170,11 +172,11 @@ def _launch(playwright):
         return playwright.chromium.launch(headless=False)
 
 
-_state = {"thread": None, "stop": None, "status": "idle", "detail": "", "missing": []}
+_state = {"thread": None, "stop": None, "status": "idle", "detail": "", "missing": [], "notes": []}
 
 
 def _set(status, detail=""):
-    _state.update(status=status, detail=detail, missing=[])
+    _state.update(status=status, detail=detail, missing=[], notes=[])
 
 
 def open_simulator(year: int, codes: dict, married: bool | None, url: str | None = None, stop=None,
@@ -205,10 +207,11 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
                     if _is_error_page(page):
                         raise RuntimeError(f"year_unavailable: {year}")
             _set("waiting_for_form", page.url)
+            notes = []
             filled, missing = fill_page(page, codes, married, year, stop=stop, people=people,
-                                        details=details)
+                                        details=details, notes=notes)
             _set("filled", f"filled={len(filled)} missing={','.join(missing)}")
-            _state["missing"] = missing
+            _state.update(missing=missing, notes=notes)
             _wait(page, stop, lambda: False, timeout_s=10 ** 9)   # until closed / replaced
             return filled, missing
         finally:
@@ -249,4 +252,4 @@ def start_in_background(year, codes, married, people=None, details=None):
 
 
 def status():
-    return {"status": _state["status"], "detail": _state["detail"], "missing": _state["missing"]}
+    return {"status": _state["status"], "detail": _state["detail"], "missing": _state["missing"], "notes": _state["notes"]}
