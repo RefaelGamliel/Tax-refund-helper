@@ -9,10 +9,15 @@
 #                      usually required on Windows)
 
 import os
+import re
 
 from dotenv import load_dotenv
 
 load_dotenv()  # Load environment variables from .env file
+
+
+# Tesseract adds invisible direction marks to Hebrew words, which break text matching
+_DIRECTION_MARKS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 class OCRUnavailableError(RuntimeError):
@@ -57,7 +62,7 @@ def process_image_to_data(image, page_num=1):
     words_list = []
     full_text = []
     for i, raw in enumerate(data['text']):
-        text = raw.strip()
+        text = _DIRECTION_MARKS.sub("", raw).strip()
         if not text:
             continue
         x0 = data['left'][i]
@@ -69,7 +74,24 @@ def process_image_to_data(image, page_num=1):
         full_text.append(text)
 
     return {"page_num": page_num, "full_text": " ".join(full_text), "words": words_list,
-            "width": float(image.size[0])}
+            "width": float(image.size[0]),
+            "reread": lambda bbox, _image=image.copy(): reread_numbers(_image, bbox)}
+
+
+def reread_numbers(image, bbox) -> list:
+    """A second, closer look at a small area that holds digits and separators. Returns several readings."""
+    pytesseract = _configure_tesseract()
+    x0, top, x1, bottom = (int(v) for v in bbox)
+    crop = image.convert("L").crop((max(x0, 0), max(top, 0), min(x1, image.size[0]), min(bottom, image.size[1])))
+    if min(crop.size) < 5:
+        return []
+    out = []
+    for scale in (1, 2, 3):
+        scaled = crop.resize((crop.size[0] * scale, crop.size[1] * scale))
+        for psm in (6, 7):
+            out.append(pytesseract.image_to_string(
+                scaled, lang="eng", config=f"--psm {psm} -c tessedit_char_whitelist=0123456789./").strip())
+    return out
 
 
 def _render_with_pdfium(pdf_path, password=None, scale=300 / 72):

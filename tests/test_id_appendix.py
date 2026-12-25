@@ -5,7 +5,7 @@ from form135_builder.form_106_parser import israeli_id_valid
 from form135_builder.id_appendix_parser import find_dates
 from orchestrator import diagnose, document_classifier as dc
 from orchestrator.pipeline import process_file
-from tests.synthetic_docs import make_id_appendix
+from tests.synthetic_docs import make_digital_id_appendix, make_id_appendix
 from webapp.server import app
 
 CHILDREN = ["2001-12-12", "2017-01-30", "2020-11-09"]
@@ -27,8 +27,13 @@ def test_reads_holder_spouse_and_children(tmp_path, table):
     _check(doc.parsed)
 
 
-def test_scanned_appendix(tmp_path):
+def _scan(pdf, image):
     import pypdfium2
+    pypdfium2.PdfDocument(pdf)[0].render(scale=300 / 72).to_pil().save(image)
+    return image
+
+
+def _skip_without_hebrew_ocr():
     from text_extractor.ocr_engine import OCRUnavailableError, _configure_tesseract
     try:
         langs = _configure_tesseract().get_languages()
@@ -36,16 +41,67 @@ def test_scanned_appendix(tmp_path):
         pytest.skip("no Tesseract")
     if "heb" not in langs:
         pytest.skip("no Hebrew OCR data")
-    page = pypdfium2.PdfDocument(make_id_appendix(str(tmp_path / "s.pdf")))[0]
-    image = str(tmp_path / "s.png")
-    page.render(scale=300 / 72).to_pil().save(image)
-    doc = process_file(image)
+
+
+def test_scanned_appendix(tmp_path):
+    _skip_without_hebrew_ocr()
+    doc = process_file(_scan(make_id_appendix(str(tmp_path / "s.pdf")), str(tmp_path / "s.png")))
     assert doc.doc_type == dc.ID_APPENDIX
     assert doc.parsed.personal["birth_date"] == "1985-05-17" and doc.parsed.warnings
     # OCR may miss a date; the user must then be told that a child is missing
     missed = [d for d in CHILDREN if d not in doc.parsed.children]
     assert set(doc.parsed.children) <= set(CHILDREN)
     assert not missed or any(f"יש {len(missed)} ילדים" in w for w in doc.parsed.warnings)
+
+
+def _check_digital(a):
+    assert a.personal == {"id_number": "000000018", "last_name": "ישראלי", "first_name": "ישראל",
+                          "address": "שדרות הדוגמה 10/3", "city": "תל אביב", "zip_code": "1234567",
+                          "marital_status": "נשוי/אה"}       # the issue date is not a birth date
+    assert a.spouse == {"id_number": "000000026", "last_name": "כהן", "first_name": "רבקה"}
+    assert a.children == CHILDREN
+
+
+def test_digital_appendix(tmp_path):
+    doc = process_file(make_digital_id_appendix(str(tmp_path / "s.pdf")))
+    assert doc.doc_type == dc.ID_APPENDIX
+    _check_digital(doc.parsed)
+
+
+def test_scanned_digital_appendix(tmp_path):
+    _skip_without_hebrew_ocr()
+    a = process_file(_scan(make_digital_id_appendix(str(tmp_path / "s.pdf")), str(tmp_path / "s.png"))).parsed
+    assert a.personal["id_number"] == "000000018" and a.spouse["id_number"] == "000000026"
+    # every child is either read correctly or reported
+    assert set(a.children) <= set(CHILDREN)
+    assert len(a.children) == 3 or any("לא נקרא" in w for w in a.warnings)
+
+
+def test_unread_birth_date_is_read_again_or_reported(tmp_path):
+    from form135_builder.id_appendix_parser import parse_id_appendix
+    page = process_file(make_digital_id_appendix(str(tmp_path / "s.pdf"))).pages[0]
+    all_words = page["words"]
+    page["words"] = [w for w in all_words if w["text"] != "30.01.2017"]
+    a = parse_id_appendix([page], "s")
+    assert len(a.children) == 2 and any("יש 1 ילדים" in w for w in a.warnings)
+    gap = next(w["bbox"] for w in all_words if w["text"] == "30.01.2017")
+
+    def answer(readings):      # the closer look finds something only where the date is printed
+        page["reread"] = lambda area: readings if area[0] < gap[0] and gap[2] < area[2] and area[1] < gap[1] < area[3] else []
+        return parse_id_appendix([page], "s")
+    a = answer(["30.01.2017", "30.01.2017", "80.01.2017"])
+    assert a.children == CHILDREN and any("בוודאות" in w for w in a.warnings)
+    assert len(answer(["30.01.2017", "30.01.2011"]).children) == 2      # readings that disagree are not used
+
+
+def test_a_misread_digit_is_outvoted(tmp_path):
+    from form135_builder.id_appendix_parser import parse_id_appendix
+    page = process_file(make_digital_id_appendix(str(tmp_path / "s.pdf"))).pages[0]
+    word = next(w for w in page["words"] if w["text"] == "09.11.2020")
+    word["text"] = "09.11.2025"
+    page["reread"] = lambda area: ["09.11.2020"] * 4 if area[0] < word["bbox"][0] < area[2] and area[1] < word["bbox"][1] < area[3] else []
+    a = parse_id_appendix([page], "s")
+    assert "2020-11-09" in a.children and any("בוודאות" in w for w in a.warnings)
 
 
 def test_dates():

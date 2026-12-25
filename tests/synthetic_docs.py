@@ -128,6 +128,57 @@ def make_donation_receipt(path, amount="1,800.00", date="15/03/2024"):
     return path
 
 
+def make_digital_id_appendix(path):
+    """The digital appendix: two columns, one card per child, some cards empty. All details are invented."""
+    c = _canvas(path)
+
+    def put(x, y, text):      # as measured on a page scanned at 300 dpi, from the top
+        c.drawRightString(x * 0.24, 841.9 - y * 0.24, get_display(text))
+
+    def number(right, y, digits):
+        for x, part in ((right, digits[8]), (right - 30, digits[1:8]), (right - 160, digits[0])):
+            put(x, y, part)
+
+    c.setFont("Heb", 7)
+    for x in (2198, 1187):
+        put(x, 780, "מדינת ישראל")
+    put(1240, 860, "מרשם האוכלוסין")
+    put(650, 790, "ספח תעודת זהות")
+    put(2037, 900, "מספר הזהות")
+    number(1735, 900, "000000018")
+    put(1063, 900, "מספר הזהות")
+    number(779, 900, "000000018")
+    rows = [(2236, 965, "שם המשפחה"), (2027, 965, "ישראלי"), (1240, 965, "שם המשפחה הקודם"),
+            (2236, 1027, "שם הפרטי"), (2027, 1027, "ישראל"), (1240, 1027, "שם הפרטי הקודם"),
+            (2236, 1087, "המען"), (2064, 1087, "שדרות הדוגמה"), (1240, 1136, "המצב האישי"), (1000, 1136, "נשוי"),
+            (2236, 1143, "מס' בית"), (2064, 1143, "10"), (1733, 1143, "מס' דירה"), (1553, 1143, "3"),
+            (2236, 1200, "הישוב"), (2063, 1200, "תל אביב"), (1460, 1200, "1234567"),
+            (2236, 1255, "ניתן ביום"), (2064, 1255, "01.02.2022"),
+            (1240, 1195, "מס' הזהות של בן/בת הזוג"), (1240, 1252, "שם המשפחה של בן/בת הזוג"), (890, 1252, "כהן"),
+            (1240, 1312, "שם הפרטי של בן/בת הזוג"), (890, 1312, "רבקה")]
+    for row in rows:
+        put(*row)
+    number(890, 1195, "000000026")
+    children = [("000000034", "דוגמא", "09.11.2020"), ("000000042", "דוגמן", "30.01.2017"),
+                ("000000059", "דוגמית", "12.12.2001"), None, None, None]
+    for n, child in enumerate(children):
+        x, y = (2240, 1240)[n % 2], 1430 + 620 * (n // 2)
+        put(x - 40, y, "ילד/ילדה")
+        put(x - 420, y, "מספר זהות")
+        put(x - 420, y + 28, "בעל התעודה")
+        for dy, label in ((115, "שם המשפחה"), (200, "שם הפרטי"), (283, "המין"), (372, "תאריך הלידה")):
+            put(x, y + dy, label)
+        put(x - 455, y + 283, "מספר הזהות")
+        if child:
+            number(x - 640, y + 14, "000000018")
+            put(x - 180, y + 115, "ישראלי")
+            put(x - 180, y + 200, child[1])
+            put(x - 180, y + 372, child[2])
+            number(x - 655, y + 283, child[0])
+    c.save()
+    return path
+
+
 def make_id_appendix(path, table=False):
     """An invented ID card appendix. Every name, number and date here is made up."""
     c = _canvas(path)

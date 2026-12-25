@@ -7,6 +7,7 @@
 # year, so everything it gives is a suggestion for the user to confirm.
 import datetime
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 from .form_106_parser import israeli_id_valid
@@ -103,7 +104,7 @@ def _value(key, text):
     if key == "birth_date":
         return next(iter(find_dates(text)), "")
     if key == "id_number":
-        joined = re.sub(r"(?<=\d)[\s-](?=\d)", "", text)
+        joined = re.sub(r"(?<=\d)-(?=\d)", "", text)
         return next((n.zfill(9) for n in re.findall(r"(?<!\d)\d{8,9}(?!\d)", joined) if israeli_id_valid(n.zfill(9))), "")
     if key == "marital_status":
         return next((he for pattern, he in MARITAL if re.search(pattern, text)), "")
@@ -144,8 +145,184 @@ def _read_person(rows) -> dict:
     return found
 
 
+# ---- the digital appendix ------------------------------------------------------
+# Two columns of label -> value pairs. On top: the holder on the right; previous
+# names, marital status and the spouse on the left. Below: one card per child, two
+# in a row, empty ones included. A card starts with the *holder's* ID number, and
+# the child's own details come under it. ID numbers are printed in separate parts.
+_OF_SPOUSE = r"\s+של\s+ב[ןת]\s*/?\s*(?:בת\s*)?ה?זוג"
+CARD_HEADING = re.compile(r"ילד\s*/\s*ילדה")
+CARD_LABELS = re.compile("|".join([
+    # OCR often spoils the first, short word of a label, so it is optional
+    rf"(?P<spouse_id>הזהות{_OF_SPOUSE})", rf"(?P<spouse_last>המשפחה{_OF_SPOUSE})", rf"(?P<spouse_first>הפרטי{_OF_SPOUSE})",
+    r"(?P<skip>(?:המשפחה|הפרטי)\s+הקודם)", r"(?P<id>הזהות)", r"(?P<last>המשפחה)", r"(?P<first>הפרטי)",
+    r"(?P<street>המען)", r"(?P<house>(?<![א-ת])בית(?![א-ת]))", r"(?P<apartment>דירה)",
+    r"(?P<birth>תאריך\s+הלידה|(?<![א-ת])הלידה)"]))
+_MARITAL_WORD = re.compile(r"(רווק|נשוי|גרוש|אלמן|פרוד)ה?|נשואה|אלמנה")
+
+
+def _center(w):
+    return (w["bbox"][1] + w["bbox"][3]) / 2
+
+
+def _is_digital(pages):
+    text = "\n".join(r["text"] for p in pages for r in _rows(p))
+    return bool(CARD_HEADING.search(text) or re.search(rf"(?:הזהות|המשפחה|הפרטי){_OF_SPOUSE}", text))
+
+
+def _card_labels(words):
+    out = []
+    for row in _rows({"words": words}):
+        for m in CARD_LABELS.finditer(row["text"]):
+            hit = [w for s, e, w in row["spans"] if s < m.end() and e > m.start()]
+            out.append({"key": m.lastgroup, "x0": min(w["bbox"][0] for w in hit), "x1": max(w["bbox"][2] for w in hit),
+                        "y": sum(map(_center, hit)) / len(hit), "h": max(w["bbox"][3] - w["bbox"][1] for w in hit),
+                        "words": [id(w) for w in hit]})
+    return out
+
+
+def _beside(label, labels, words):
+    """The words printed to the left of a label, up to the next label on that line."""
+    near = 0.8 * label["h"]
+    stop = max((o["x1"] for o in labels if o is not label and abs(o["y"] - label["y"]) < near and o["x1"] < label["x0"]),
+               default=float("-inf"))
+    used = {i for o in labels for i in o["words"]}
+    return [w for w in words if id(w) not in used and stop < (w["bbox"][0] + w["bbox"][2]) / 2 < label["x0"]
+            and abs(_center(w) - label["y"]) < near]
+
+
+def _printed_id(words):
+    """An ID number whose parts are separate words: they join left to right."""
+    digits = "".join(re.sub(r"\D", "", w["text"]) for w in sorted(words, key=lambda w: w["bbox"][0])
+                     if re.fullmatch(r"[|\d.\s-]+", w["text"]))
+    return digits.zfill(9) if len(digits) in (8, 9) and israeli_id_valid(digits.zfill(9)) else ""
+
+
+def _hebrew(words):
+    """The Hebrew words of a value; scanning noise is mostly signs, digits and single letters."""
+    words = sorted(words, key=lambda w: -w["bbox"][2])
+    return _clean(" ".join(w["text"] for w in words if re.fullmatch(r"[א-ת][א-ת\"'׳״.-]*[א-ת'׳]", w["text"])))
+
+
+def _digital_person(right, left, doc, ids):
+    labels = _card_labels(right)
+    house = {}
+    for label in labels:
+        value, key = _beside(label, labels, right), label["key"]
+        if key == "id":
+            ids.append(_printed_id(value))
+        elif key in ("last", "first", "street"):
+            name = {"last": "last_name", "first": "first_name", "street": "address"}[key]
+            if _hebrew(value):
+                doc.personal.setdefault(name, _hebrew(value))
+        elif key in ("house", "apartment"):
+            number = next((m.group() for w in value if (m := re.fullmatch(r"\d{1,4}[א-ת]?", w["text"]))), "")
+            if number:
+                house.setdefault(key, number)
+    # the first name's label is short and easily spoiled: its line is half way from the surname to the address
+    by_key = {o["key"]: o for o in reversed(labels)}
+    if "first_name" not in doc.personal and {"last", "street"} <= set(by_key):
+        last, street = by_key["last"], by_key["street"]
+        middle, gap = (last["y"] + street["y"]) / 2, street["y"] - last["y"]
+        name = _hebrew([w for w in right if abs(_center(w) - middle) < 0.25 * gap and w["bbox"][2] < last["x0"]])
+        if name:
+            doc.personal["first_name"] = name
+    if doc.personal.get("address") and house.get("house"):
+        doc.personal["address"] += " " + "/".join(house[k] for k in ("house", "apartment") if k in house)
+    # the town and the postal code share a line; the town's own label is often unreadable
+    for row in _rows({"words": right}):
+        code = next((w for w in row["words"] if re.fullmatch(r"\d{7}", w["text"])), None)
+        if code and not any(abs(o["y"] - row["y"]) < 0.8 * o["h"] and o["key"] == "id" for o in labels):
+            town = _hebrew([w for w in row["words"] if w["bbox"][0] > code["bbox"][2]
+                            and not re.search("ישוב|מיקוד", w["text"])])
+            if town:
+                doc.personal.update(city=town, zip_code=code["text"])
+                break
+
+    labels = _card_labels(left)
+    for label in labels:
+        value = _beside(label, labels, left)
+        if label["key"] == "id":
+            ids.append(_printed_id(value))
+        elif label["key"] == "spouse_id" and _printed_id(value):
+            doc.spouse["id_number"] = _printed_id(value)
+        elif label["key"] in ("spouse_last", "spouse_first") and _hebrew(value):
+            doc.spouse[label["key"][7:] + "_name"] = _hebrew(value)
+    status = {_value("marital_status", w["text"]) for w in left if _MARITAL_WORD.fullmatch(w["text"])}
+    if len(status) == 1:
+        doc.personal["marital_status"] = status.pop()
+
+
+def _birth_date(card, page, pitch):
+    """(date or '', whether the readings disagree). A scanned date is read several times and compared."""
+    dates = find_dates("\n".join(r["text"] for r in _rows({"words": card})))
+    first = dates[0] if len(dates) == 1 else ""
+    label = next((o for o in _card_labels(card) if o["key"] == "birth"), None)
+    if not page.get("reread"):
+        return first, False
+    printed = next((w["bbox"] for w in card if find_dates(w["text"])), None) if first else None
+    if printed:
+        edge = 0.4 * (printed[3] - printed[1])
+        area = (printed[0] - edge, printed[1] - edge, printed[2] + edge, printed[3] + edge)
+    elif label:
+        area = (label["x0"] - 0.30 * pitch, label["y"] - 1.1 * label["h"], label["x0"], label["y"] + 1.1 * label["h"])
+    else:
+        return first, True
+    votes = Counter(d for text in page["reread"](area) for d in set(find_dates(text)))
+    if first:
+        votes[first] += 1
+    best = votes.most_common(2)
+    if best and best[0][1] >= 2 and (len(best) == 1 or best[0][1] > best[1][1]):
+        return best[0][0], best[0][1] < 3 or best[0][0] != first or (len(best) > 1 and best[1][1] * 2 > best[0][1])
+    return first, True
+
+
+def _parse_digital(pages, doc):
+    ids, unread, reread = [], 0, 0
+    for n, page in enumerate(pages):
+        width = page.get("width") or max((w["bbox"][2] for w in page["words"]), default=1)
+        heads = []
+        for row in _rows(page):
+            for m in CARD_HEADING.finditer(row["text"]):
+                hit = [w for s, e, w in row["spans"] if s < m.end() and e > m.start()]
+                heads.append((max(w["bbox"][2] for w in hit), sum(map(_center, hit)) / len(hit),
+                              max(w["bbox"][3] - w["bbox"][1] for w in hit)))
+        middle = width * 0.536
+        rights, lefts = [h for h in heads if h[0] > middle], [h for h in heads if h[0] <= middle]
+        pitch = rights[0][0] - lefts[0][0] if rights and lefts else width * 0.4
+        if lefts:
+            middle = lefts[0][0] + 0.13 * pitch
+        columns = [[w for w in page["words"] if (w["bbox"][0] + w["bbox"][2]) / 2 > middle],
+                   [w for w in page["words"] if (w["bbox"][0] + w["bbox"][2]) / 2 <= middle]]
+        cards_top = min((h[1] - h[2] for h in heads), default=float("inf"))
+        if n == 0:
+            _digital_person(*[[w for w in c if _center(w) < cards_top] for c in columns], doc, ids)
+        for column, side in zip(columns, (rights, lefts)):
+            side.sort(key=lambda h: h[1])
+            for i, (_, y, h) in enumerate(side):
+                bottom = side[i + 1][1] - h if i + 1 < len(side) else y + 0.5 * pitch     # then comes the page's footer
+                card = [w for w in column if y - h < _center(w) < bottom]
+                top_id = [w for w in card if _center(w) < y + 0.15 * pitch]
+                body = [w for w in card if _center(w) >= y + 0.15 * pitch]
+                ids.append(_printed_id(top_id))
+                date, again = _birth_date(body, page, pitch)
+                if date:
+                    doc.children.append(date)
+                    reread += again
+                elif any(sum(ch.isdigit() for w in row["words"] for ch in w["text"]) >= 7 for row in _rows({"words": body})):
+                    unread += 1       # a filled card whose date could not be read
+    if any(ids):
+        doc.personal["id_number"] = Counter(i for i in ids if i).most_common(1)[0][0]
+    doc.sections = ["digital"]
+    if reread:
+        doc.warnings.append(f"תאריך לידה של {reread} מהילדים לא נקרא בוודאות. בדקו אותו במיוחד.")
+    return unread
+
+
 def parse_id_appendix(pages, source_file) -> IdAppendix:
     doc = IdAppendix(source_file=source_file)
+    if _is_digital(pages):
+        return _finish(doc, pages, _parse_digital(pages, doc))
     sections = {"personal": [], "spouse": [], "children": []}
     current = "personal"
     for page in pages:
@@ -186,12 +363,15 @@ def parse_id_appendix(pages, source_file) -> IdAppendix:
         elif number and not dates:
             unread += 1
         doc.children += dates
-    doc.children.sort()
+    return _finish(doc, pages, unread)
 
+
+def _finish(doc, pages, unread):
+    doc.children.sort()
     if any(p.get("ocr") for p in pages):
         doc.warnings.append("הספח נקרא מתמונה, ולכן ייתכנו טעויות בזיהוי. בדקו כל פרט.")
     if unread:
         doc.warnings.append(f"יש {unread} ילדים שתאריך הלידה שלהם לא נקרא. הוסיפו אותם ידנית.")
-    if not doc.personal and not doc.children:
+    if not doc.personal and not doc.spouse and not doc.children:
         doc.warnings.append("לא זוהו פרטים בספח. אפשר להזין אותם ידנית.")
     return doc
