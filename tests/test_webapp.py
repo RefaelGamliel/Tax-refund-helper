@@ -108,3 +108,18 @@ def test_each_spouses_receipts_go_to_their_own_code(monkeypatch):
     body["personal"]["marital_status"] = "רווק/ה"
     client.post("/api/simulator", json=body)
     assert "237" not in sent[1][1]
+
+
+def test_payslip_offers_its_holders_id(tmp_path):
+    from bidi.algorithm import get_display
+
+    from tests.synthetic_docs import _canvas
+    path = str(tmp_path / "slip.pdf")
+    c = _canvas(path)
+    for n, line in enumerate(["תלוש שכר לחודש ינואר 2020", "מספר זהות: 000000026", "תיק ניכויים: 912345678", "שכר נטו 7,000"]):
+        c.drawRightString(560, 800 - 20 * n, get_display(line))
+    c.save()
+    with open(path, "rb") as f:
+        item = client.post("/api/documents", files=[("files", ("slip.pdf", f, "application/pdf"))]).json()[0]
+    assert item["doc_type"] == "payslip" and item["error"]
+    assert item["payslip"] == {"employee_id": "000000026", "id_hints": ["000000026"], "tax_year": 2020, "employer_name": ""}

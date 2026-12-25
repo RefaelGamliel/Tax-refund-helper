@@ -39,6 +39,16 @@ def garbled_ratio(text):
     return bad / meaningful if meaningful else 0.0
 
 
+def scrambled_ratio(text):
+    """Share of the words that mix digits and letters again and again ("7ג4ש2"). Some PDFs number
+    their glyphs arbitrarily: they look right on screen, but their text is meaningless."""
+    words = [w for w in re.findall(r"[^\W_]+", text or "") if len(w) >= 3]
+    if len(words) < 10:
+        return 0.0
+    mixed = sum(len(re.findall(r"\d+|[^\d]+", w)) >= 3 for w in words)
+    return mixed / len(words)
+
+
 def extract_text_from_native_pdf(pdf_path, password=None):
     """Return a list of pages: {"page_num", "full_text", "words": [{"text", "bbox"}]}.
 

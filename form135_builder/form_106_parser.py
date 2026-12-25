@@ -17,6 +17,7 @@ from .amounts import is_id_like, parse_amount
 from .codes import CODE_TO_KEY, FIELDS_106
 from .layouts_106 import detect_layout, page_scale
 from .models import EmployerYear, ExtractedField
+from .org_names import clean_name, company_name, text_lines
 
 CODE_TOKEN_RE = re.compile(r"^\(?(\d{3})(?:/(\d{3}))?\)?$")
 # A code glued to its amount by the PDF generator: "158/172185,432"
@@ -345,15 +346,12 @@ class GenericForm106Parser(BaseParser):
         # "המעביד" alone also appears in titles and contribution rows
         # ("פרטי המעביד", "הפרשות המעביד"), so without "שם" a colon is required
         for pattern in (r"שם ה?(?:מעביד|מעסיק)\s*:?\s*(.+)", r"(?:המעביד|המעסיק)\s*:\s*(.+)"):
-            for page in pages:
-                for line in (page.get("full_text") or "").splitlines():
-                    m = re.search(pattern, line)
-                    if not m:
-                        continue
-                    name = re.sub(r"\d{6,}", "", m.group(1)).strip(" :-")
-                    if name and name.split()[0].strip(":") not in HEADER_WORDS:
-                        return name
-        return ""
+            for line in text_lines(pages):
+                m = re.search(pattern, line)
+                name = clean_name(m.group(1)) if m else ""
+                if name and name.split()[0] not in HEADER_WORDS:
+                    return name
+        return company_name(pages)
 
     def validate(self, result: EmployerYear):
         income = result.amount("taxable_income")

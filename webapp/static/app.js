@@ -115,18 +115,65 @@ dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("ov
 $("#fileInput").addEventListener("change", (e) => { upload([...e.target.files]); e.target.value = ""; });
 
 async function upload(files) {
-  await Promise.all(files.map((f) => {
-    const doc = { id: nextId++, name: f.name, file: f, status: "loading" };
+  const hashes = await Promise.all(files.map(fileHash));
+  await Promise.all(files.map((f, i) => {
+    const doc = { id: nextId++, name: f.name, file: f, hash: hashes[i], status: "loading" };
+    const same = state.docs.find((d) => doc.hash && d.hash === doc.hash && d.error_code !== "duplicate");
     state.docs.push(doc);
-    return sendDoc(doc);
+    if (!same) return sendDoc(doc);
+    // the same file under another name would count its amounts twice
+    Object.assign(doc, { status: "done", doc_type: "unknown", doc_type_he: "כפול", error_code: "duplicate", warnings: [],
+                         error: `זה אותו קובץ כמו ${same.name}, ולכן הוא לא נספר שוב.` });
+    renderDocs();
   }));
 }
+
+async function fileHash(f) {
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", await f.arrayBuffer());
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return "";      // unreadable here: let the server report it
+  }
+}
+
+// ---------- viewing an uploaded document ----------
+// Shown from the copy this page holds; nothing is sent anywhere. The type follows
+// the extension, so a file can never open as a web page.
+const VIEW_TYPES = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
+const viewType = (doc) => VIEW_TYPES[doc.name.split(".").pop().toLowerCase()];
+
+function viewButton(docId) {
+  const doc = state.docs.find((d) => d.id === docId);
+  return doc?.file && viewType(doc) ? ` <button type="button" class="view-btn" data-view="${docId}">צפייה במסמך</button>` : "";
+}
+
+function openDoc(docId) {
+  const doc = state.docs.find((d) => d.id === docId);
+  if (!doc) return;
+  const url = URL.createObjectURL(new Blob([doc.file], { type: viewType(doc) }));
+  const view = document.createElement(viewType(doc) === "application/pdf" ? "iframe" : "img");
+  view.src = url;
+  view.title = view.alt = doc.name;
+  $("#viewerName").innerHTML = file(doc.name);
+  $("#viewerTab").href = url;
+  $("#viewerBody").replaceChildren(view);
+  $("#viewer").onclose = () => {
+    $("#viewerBody").replaceChildren();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);   // a separate tab may still be loading it
+  };
+  $("#viewer").showModal();
+}
+document.addEventListener("click", (e) => {
+  if (e.target.matches("[data-view]")) openDoc(Number(e.target.dataset.view));
+});
+$("#viewerClose").onclick = () => $("#viewer").close();
 
 // (re)send one document; opts: {password, doc_type}
 async function sendDoc(doc, opts = {}) {
   state.employers = state.employers.filter((e) => e.docId !== doc.id);
   state.receipts = state.receipts.filter((r) => r.docId !== doc.id);
-  Object.assign(doc, { status: "loading", doc_type: "", error: "", error_code: "", warnings: [], summary: "" });
+  Object.assign(doc, { status: "loading", doc_type: "", payslip: null, error: "", error_code: "", warnings: [], summary: "" });
   renderDocs();
   const body = new FormData();
   body.append("files", doc.file);
@@ -148,7 +195,6 @@ async function sendDoc(doc, opts = {}) {
       for (const [k, v] of Object.entries(e.fields)) { fields[k] = v.value; found[k] = v.value; }
       state.employers.push({ id: nextId++, docId: doc.id, owner: "", ...e, fields, found });
       doc.warnings = e.warnings;
-      doc.summary = `${e.employer_name || "מעסיק"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
       if (!Object.keys(e.fields).length) {
         doc.warnings = ["לא נמצא אף סכום בטופס. אפשר להזין את הסכומים ידנית בשלב הבא, ולשלוח לנו דוח אבחון (ראו README)."];
       }
@@ -157,7 +203,8 @@ async function sendDoc(doc, opts = {}) {
       const r = item.receipt;
       state.receipts.push({ id: nextId++, docId: doc.id, ...r, owner: "", include: true });
       doc.warnings = r.warnings;
-      doc.summary = r.amount ? `סכום ${fmt(r.amount)}${r.date ? " · " + r.date : ""}` : "";
+    } else if (item.payslip) {
+      doc.payslip = { owner: "", ...item.payslip };
     } else if (item.id_appendix) {
       applyAppendix(doc, item.id_appendix);
     }
@@ -264,9 +311,24 @@ function receiptOwner(r) {
   return ownerByStatus();
 }
 
+// How receipts call each of the couple: by first name, once it is filled
+const firstName = { filer: () => $("#personalForm [name=first_name]").value.trim(), spouse: () => $("#spouseForm [name=spouse_first_name]").value.trim() };
+const donorLabel = (who) => firstName[who]() || { filer: "שלי", spouse: "של בן/בת הזוג" }[who];
+
 function receiptCounts(r) {
   const year = String(r.date || "").split(/[./-]/)[2];
   return r.include && r.amount > 0 && (!year || Number(year.length === 2 ? `20${year}` : year) === state.year);
+}
+// Different files that look like the same receipt, such as a scan and the original
+function repeatedReceipts() {
+  const seen = new Set();
+  return state.receipts.filter((r) => {
+    if (!receiptCounts(r) || !r.date) return false;
+    const key = `${r.date}|${r.amount}|${r.institution_number || ""}`;
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
 }
 const unownedReceipts = () => state.receipts.filter((r) => receiptCounts(r) && !receiptOwner(r).owner);
 
@@ -357,12 +419,22 @@ function removeDoc(id) {
   renderDocs();
 }
 
+// Built when shown, so a name the user corrects later appears here too
+function docSummary(d) {
+  const r = state.receipts.find((x) => x.docId === d.id);
+  if (r) return [r.institution_name ? `תרומה ל${r.institution_name}` : "שם המוסד לא זוהה", r.amount ? `סכום ${fmt(r.amount)}` : "", r.date].filter(Boolean).join(" · ");
+  const e = state.employers.find((x) => x.docId === d.id);
+  if (e) return `${e.employer_name || "שם המעסיק לא זוהה"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
+  if (d.payslip) return `${d.payslip.employer_name || "שם המעסיק לא זוהה"}${d.payslip.tax_year ? ` · שנת ${d.payslip.tax_year}` : ""}`;
+  return d.summary;
+}
+
 function docOwner(d) {
   const receipt = state.receipts.find((r) => r.docId === d.id);
   if (receipt) {
     const { owner, by } = receiptOwner(receipt);
-    return by === "both" ? " · על שם שניכם, נרשמת אצל בן הזוג הרשום"
-      : { filer: " · שלי", spouse: " · של בן/בת הזוג", "": " · עוד לא ידוע על שם מי הקבלה" }[owner];
+    return by === "both" ? ` · על שם שניכם, נרשמת אצל ${firstName.filer() || "בן הזוג הרשום"}`
+      : owner ? ` · ${donorLabel(owner)}` : " · עוד לא ידוע על שם מי הקבלה";
   }
   const emp = state.employers.find((e) => e.docId === d.id);
   return emp ? { filer: " · שלי", spouse: " · של בן/בת הזוג", "": " · עוד לא ידוע של מי הטופס" }[ownerOf(emp).owner] : "";
@@ -391,10 +463,33 @@ function renderDocs() {
     const area = document.createElement("section");
     area.className = "doc-group";
     area.innerHTML = `<h3>${g.title} <span class="count">(${docs.length})</span></h3>`;
-    if (docs.length) area.append(docItems(docs));
+    const split = g.type === "form_106" || g.type === "payslip";
+    if (split && (isMarried() || docs.some((d) => docOwnerKey(d) === "spouse"))) area.append(...ownerAreas(g, docs));
+    else if (docs.length) area.append(docItems(docs));
     else area.insertAdjacentHTML("beforeend", `<p class="muted small empty">${g.empty}</p>`);
     box.append(area);
   }
+}
+
+// Whose Form 106 or payslip a document is; undefined for the other kinds
+const ownedPart = (d) => d.payslip || state.employers.find((e) => e.docId === d.id);
+const docOwnerKey = (d) => (ownedPart(d) ? ownerOf(ownedPart(d)).owner : d.doc_type === "form_106" || d.doc_type === "payslip" ? "" : undefined);
+
+// One area for each spouse, and one for documents still waiting for a choice
+function ownerAreas(group, docs) {
+  const name = (sel) => { const v = $(sel).value.trim(); return v ? ` (${esc(v)})` : ""; };
+  return [["filer", `שלי${name("#personalForm [name=first_name]")}`],
+          ["spouse", `של בן/בת הזוג${name("#spouseForm [name=spouse_first_name]")}`],
+          ["", "עוד לא ידוע של מי. צריך לבחור"]].map(([key, title]) => {
+    const own = docs.filter((d) => docOwnerKey(d) === key);
+    if (!own.length && !key) return "";
+    const area = document.createElement("div");
+    area.className = "doc-owner" + (key ? "" : " unknown");
+    area.innerHTML = `<h4>${title} <span class="count">(${own.length})</span></h4>`;
+    if (own.length) area.append(docItems(own));
+    else area.insertAdjacentHTML("beforeend", `<p class="muted small empty">${group.empty || "אין תלושים."}</p>`);
+    return area;
+  });
 }
 
 function docItems(docs) {
@@ -411,11 +506,28 @@ function docItems(docs) {
     else badge = `<span class="badge ok">${esc(d.doc_type_he)}</span>`;
     li.innerHTML = `
       <div class="info">
-        <div>${file(d.name)} &nbsp; ${badge}</div>
-        ${d.summary ? `<div class="muted small" style="margin:2px 0 0">${esc(d.summary + docOwner(d))}</div>` : ""}
+        <div>${file(d.name)} &nbsp; ${badge}${viewButton(d.id)}</div>
+        ${docSummary(d) ? `<div class="muted small doc-summary">${esc(docSummary(d) + docOwner(d))}</div>` : ""}
         ${d.error ? `<div class="small" style="color:var(--err)">${esc(d.error)}</div>` : ""}
         ${d.warnings?.length ? `<ul class="warnings">${d.warnings.map((w) => `<li>⚠️ ${esc(w)}</li>`).join("")}</ul>` : ""}
       </div>`;
+    if (d.payslip) {
+      const name = document.createElement("input");
+      name.className = "doc-name";
+      name.placeholder = "שם המעסיק";
+      name.setAttribute("aria-label", `שם המעסיק בתלוש ${d.name}`);
+      name.value = d.payslip.employer_name;
+      name.onchange = () => { d.payslip.employer_name = name.value.trim(); renderDocs(); };
+      li.querySelector(".info").appendChild(name);
+    }
+    if (ownedPart(d) && ownerByStatus().by !== "single") {
+      const owner = document.createElement("select");
+      owner.setAttribute("aria-label", `של מי המסמך ${d.name}`);
+      owner.innerHTML = `<option value="">של מי המסמך?</option><option value="filer">שלי</option><option value="spouse">של בן/בת הזוג</option>`;
+      owner.value = docOwnerKey(d);
+      owner.onchange = () => { chooseOwner(ownedPart(d), owner.value); renderDocs(); };
+      li.querySelector(".info").appendChild(owner);
+    }
     const actions = d.status === "done" ? docActions(d) : null;
     if (actions) li.querySelector(".info").appendChild(actions);
     const del = document.createElement("button");
@@ -473,7 +585,7 @@ function renderIncome() {
     const card = document.createElement("div");
     card.className = "employer" + (inYear(emp) ? "" : " excluded");
     const meta = emp.source_file
-      ? `${file(emp.source_file)} · תיק ניכויים ${esc(emp.employer_tax_file || "לא זוהה")} · פורמט ${esc(emp.issuer_he)}`
+      ? `${file(emp.source_file)}${viewButton(emp.docId)} · תיק ניכויים ${esc(emp.employer_tax_file || "לא זוהה")} · פורמט ${esc(emp.issuer_he)}`
       : "הזנה ידנית";
     card.innerHTML = `<header><div style="flex:1"><div class="name-slot"></div><div class="meta">${meta}</div></div></header><div class="grid"></div>`;
     const name = document.createElement("input");
@@ -595,8 +707,15 @@ function renderDonations() {
     cell(inc, "check");
     if (r.docId) {
       const span = document.createElement("span");
-      span.innerHTML = file(r.source_file);
-      cell(span);
+      span.innerHTML = file(r.source_file) + viewButton(r.docId);
+      const name = document.createElement("input");
+      name.placeholder = "שם המוסד לא זוהה";
+      name.setAttribute("aria-label", `שם המוסד בקבלה ${r.source_file}`);
+      name.value = r.institution_name || "";
+      name.oninput = () => (r.institution_name = name.value.trim());
+      const box = document.createElement("div");
+      box.append(name, span);
+      cell(box);
     } else {
       const desc = document.createElement("input");
       desc.placeholder = "שם המוסד";
@@ -617,7 +736,7 @@ function renderDonations() {
     cell(moneyInput(r.amount, (v) => { r.amount = v; showOwner(); refreshCalc(); }));
     const owner = document.createElement("select");
     owner.setAttribute("aria-label", "על שם מי הקבלה");
-    owner.innerHTML = `<option value="">על שם מי?</option><option value="filer">שלי</option><option value="spouse">של בן/בת הזוג</option>`;
+    owner.innerHTML = `<option value="">על שם מי?</option><option value="filer">${esc(donorLabel("filer"))}</option><option value="spouse">${esc(donorLabel("spouse"))}</option>`;
     const why = document.createElement("div");
     why.className = "owner-note hint";
     const showOwner = () => {
@@ -626,7 +745,7 @@ function renderDonations() {
       owner.value = who.owner;
       for (const o of owner.options) o.disabled = who.by === "name" && o.value !== who.owner;
       owner.classList.toggle("invalid", unknown);
-      why.textContent = who.by === "both" ? "✓ שני השמות מופיעים, ולכן אצל בן הזוג הרשום"
+      why.textContent = who.by === "both" ? `✓ שני השמות מופיעים, ולכן אצל ${firstName.filer() || "בן הזוג הרשום"}`
         : who.by === "name" ? "✓ רק השם הזה מופיע בקבלה"
         : !unknown ? "" : r.docId ? "לא מצאנו בקבלה את השמות שלכם. צריך לבחור." : "צריך לבחור.";
     };
@@ -659,10 +778,11 @@ function renderDonationResult() {
   if (!d) return;
   const waiting = unownedReceipts().reduce((sum, r) => sum + r.amount, 0);
   $("#donationTiles").innerHTML = `
-    <div class="tile"><div class="label">סה"כ מקבלות</div><div class="value">${fmt(d.total + d.spouse_total)}</div>${d.spouse_total || waiting ? `<div class="label">שלי ${fmt(d.total - waiting)} · של בן/בת הזוג ${fmt(d.spouse_total)}${waiting ? ` · ממתין לבחירה ${fmt(waiting)}` : ""}</div>` : ""}</div>
+    <div class="tile"><div class="label">סה"כ מקבלות</div><div class="value">${fmt(d.total + d.spouse_total)}</div>${d.spouse_total || waiting ? `<div class="label">${esc(donorLabel("filer"))} ${fmt(d.total - waiting)} · ${esc(donorLabel("spouse"))} ${fmt(d.spouse_total)}${waiting ? ` · ממתין לבחירה ${fmt(waiting)}` : ""}</div>` : ""}</div>
     <div class="tile"><div class="label">תרומות דרך המעסיק (טופס 106)</div><div class="value">${fmt(d.via_employer)}</div></div>
     <div class="tile"><div class="label">זיכוי משוער (35%)</div><div class="value">${waiting ? "אחרי הבחירה" : fmt(d.credit)}</div></div>`;
   $("#donationNotes").innerHTML =
+    repeatedReceipts().map((r) => `<li class="warn">${file(r.source_file || "קבלה ידנית")}: כבר יש קבלה עם אותו תאריך, סכום ומוסד. אם זו אותה תרומה, הורידו את הסימון "לכלול" מאחת מהן.</li>`).join("") +
     d.notes.map((n) => `<li>${esc(n)}</li>`).join("") +
     d.excluded.map((x) => `<li class="warn">${file(x.source_file)} לא נכללה: ${esc(x.reason)}</li>`).join("");
 }
@@ -1011,7 +1131,7 @@ function swapSpouses() {
     [own.value, theirs.value] = [theirs.value, own.value];
   }
   state.autoId = "";      // the user has just said who is who
-  for (const e of state.employers) e.owner = { filer: "spouse", spouse: "filer" }[e.owner] || "";
+  for (const e of [...state.employers, ...state.docs.flatMap((d) => d.payslip || [])]) e.owner = { filer: "spouse", spouse: "filer" }[e.owner] || "";
   for (const r of state.receipts) r.owner = { filer: "spouse", spouse: "filer" }[r.owner] || "";
   for (const r of state.meta.amounts.flatMap((g) => g.rows)) if (r.codes.length === 2) swapKeys(state.amounts, ...r.codes);
   for (const r of state.meta.credits.rows) swapKeys(state.credits, ...r.keys);

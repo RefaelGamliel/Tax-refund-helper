@@ -108,12 +108,13 @@ def report(path, password=None, forced_type=None):
     p = out.append
     p(f"file type: {os.path.splitext(path)[1].lower()}  size: {os.path.getsize(path)} bytes")
     try:
-        from text_extractor.native_pdf_engine import extract_text_from_native_pdf, garbled_ratio
+        from text_extractor.native_pdf_engine import extract_text_from_native_pdf, garbled_ratio, scrambled_ratio
         if path.lower().endswith(".pdf"):
             native = extract_text_from_native_pdf(path, password)
             text = "\n".join(pg["full_text"] for pg in native)
             p(f"native text layer: {len(native)} pages, {len(text.strip())} chars, "
-              f"{sum(len(pg['words']) for pg in native)} words, garbled ratio {garbled_ratio(text):.2f}")
+              f"{sum(len(pg['words']) for pg in native)} words, garbled ratio {garbled_ratio(text):.2f}, "
+              f"scrambled ratio {scrambled_ratio(text):.2f}")
     except Exception as e:
         p(f"native text layer: ERROR {type(e).__name__}")   # the message may contain the path
 
@@ -134,6 +135,21 @@ def report(path, password=None, forced_type=None):
         for k, f in e.fields.items():
             p(f"  field {k}: {mask(str(f.value))}  via {mask_label(f.source_label)}")
         for w in e.warnings:
+            p(f"  warning: {mask_numbers(w)}")
+
+    if doc.doc_type == dc.DONATION_RECEIPT and doc.parsed is not None:   # shapes and counts, never the values
+        from form135_builder.amounts import parse_amount
+        r = doc.parsed
+        texts = [w["text"].strip(":;()") for pg in doc.pages for w in pg.get("words", [])]
+        money = [parse_amount(t) for t in texts if re.fullmatch(r"[\d,]+\.\d\d", t)]
+        dates = [t for t in texts if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", t)]
+        p(f"receipt: amount {mask(str(r.amount))} (confidence {r.confidence}), printed as money {money.count(r.amount)} "
+          f"of {len(money)} times, larger ones: {sum(bool(m and r.amount and m > r.amount) for m in money)}")
+        p(f"  year {r.tax_year}, dates printed: {len(dates)}, different: {len(set(dates))}, years: {sorted({t[-4:] for t in dates})}")
+        p(f"  institution number found: {bool(r.institution_number)}, starts with 58: {r.institution_number.startswith('58')}, "
+          f"section 46: {r.section_46_mentioned}, other possible ids: {len(r.id_hints)}, "
+          f"institution name: {mask_label(r.institution_name) or '-'}")
+        for w in r.warnings:
             p(f"  warning: {mask_numbers(w)}")
 
     if doc.doc_type == dc.ID_APPENDIX and doc.parsed is not None:   # which details were found, never their values

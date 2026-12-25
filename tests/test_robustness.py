@@ -162,3 +162,64 @@ def test_payslip_is_told_apart_from_form_106(tmp_path, lines):
     c.save()
     doc = process_file(path)
     assert doc.doc_type == "payslip" and doc.error       # recognized, but its amounts are not read yet
+
+
+def test_scrambled_text_layer_goes_to_ocr(tmp_path, monkeypatch):
+    """Some receipts number their glyphs arbitrarily: fine on screen, meaningless as text."""
+    from text_extractor import extractor_facade
+    path = str(tmp_path / "r.pdf")
+    c = canvas.Canvas(path)
+    for n in range(6):
+        c.drawString(50, 800 - 20 * n, "7a4b2c 3x9y1 8k5m2n4 12ab7c")
+    c.save()
+    words = ["קבלה", "על", "תרומה", "סעיף", "46", "בסך", "150.00", 'ש"ח', "תאריך", "07/06/2020", "עמותה", "580000000",
+             "התקבל", "מאת", "ישראל", "ישראלי"]
+    page = {"page_num": 1, "full_text": " ".join(words), "width": 2480.0,
+            "words": [{"text": w, "bbox": [2000 - 100 * (n % 4), 100 * (n // 4), 2090 - 100 * (n % 4), 100 * (n // 4) + 30]}
+                      for n, w in enumerate(words)]}
+    monkeypatch.setattr(extractor_facade, "extract_text_from_pdf", lambda *a: [page])
+    doc = process_file(path)
+    assert doc.doc_type == "donation_receipt"
+    assert (doc.parsed.amount, doc.parsed.tax_year) == (Decimal("150.00"), 2020)
+    assert "התקבל מאת ישראל ישראלי" in doc.parsed.name_lines      # rebuilt from the word positions
+    text = report(path)
+    assert "amount ###.##" in text and "150" not in text and "ישראלי" not in text
+
+
+@pytest.mark.parametrize("path", ["form135_builder/templates/form135_2019.pdf", "form135_builder/templates/form135_2020.pdf",
+                                  "tests/fixtures/form106/official_106_blank.pdf"])
+def test_real_forms_are_not_taken_for_scrambled(path):
+    from text_extractor.native_pdf_engine import extract_text_from_native_pdf, scrambled_ratio
+    assert scrambled_ratio("\n".join(p["full_text"] for p in extract_text_from_native_pdf(path))) < 0.05
+
+
+@pytest.mark.parametrize("lines, name", [
+    (["קבלה מספר 12", "קופת הדוגמה", "תרומתך לקופת הדוגמה התקבלה", "בברכה, קופת הדוגמה ועד הכספים"], "קופת הדוגמה"),
+    (["עמותת הדוגמה הגדולה ע.ר. 580000000", "בסך 100.00"], "עמותת הדוגמה הגדולה"),
+    (["שם המוסד: אור לדוגמה תאריך: 01/02/2020"], "אור לדוגמה"),
+    (["דוגמה וחסד ע.ר. 580000000"], "דוגמה וחסד"),
+    (["לעניין סעיף 46 לפקודת מס הכנסה מספר 580000000"], ""),
+    (["קבלה", "קופת גמל", "בסך 100.00"], ""),
+])
+def test_institution_name(lines, name):
+    from form135_builder.org_names import institution_name
+    assert institution_name([{"full_text": "\n".join(lines), "words": []}], "580000000") == name
+
+
+@pytest.mark.parametrize("lines, name", [
+    (["שם המעסיק: חברת הדוגמה תיק ניכויים: 912345678"], "חברת הדוגמה"),
+    (["תלוש שכר לחודש ינואר", "חברת הדוגמה שיווק בע\"מ", "הופק ע\"י חילן בע\"מ"], "חברת הדוגמה שיווק בע\"מ"),
+    (["תלוש שכר", "עיריית דוגמה", "מספר עובד 12"], "עיריית דוגמה"),
+    (["תלוש שכר", "הופק ע\"י חילן בע\"מ", "קופת גמל דוגמה בע\"מ"], ""),
+])
+def test_employer_name(lines, name):
+    assert GenericForm106Parser().extract_employer_name([{"full_text": "\n".join(lines), "words": []}]) == name
+
+
+def test_employer_name_on_a_scanned_page():
+    """OCR gives the page as one long line; the name must not swallow the rest of it."""
+    rows = [["שם", "המעביד:", "חברת", "הדוגמה"], ["הכנסה", "חייבת", "100,000"]]
+    words = [{"text": t, "bbox": [2000 - 150 * n, 100 * y, 2140 - 150 * n, 100 * y + 30]}
+             for y, row in enumerate(rows) for n, t in enumerate(row)]
+    page = {"ocr": True, "width": 2480.0, "full_text": " ".join(w["text"] for w in words), "words": words}
+    assert GenericForm106Parser().extract_employer_name([page]) == "חברת הדוגמה"

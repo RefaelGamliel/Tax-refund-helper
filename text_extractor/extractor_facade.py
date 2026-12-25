@@ -4,7 +4,7 @@ import os
 
 from .errors import PDFPasswordRequired
 from .hebrew import normalize_pages
-from .native_pdf_engine import extract_text_from_native_pdf, garbled_ratio
+from .native_pdf_engine import extract_text_from_native_pdf, garbled_ratio, scrambled_ratio
 from .ocr_engine import extract_text_from_image, extract_text_from_pdf
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
@@ -16,7 +16,7 @@ def _is_empty(pages):
 
 def _is_garbled(pages):
     text = "\n".join(p.get("full_text") or "" for p in pages)
-    return garbled_ratio(text) > 0.2
+    return garbled_ratio(text) > 0.2 or scrambled_ratio(text) > 0.2
 
 
 def extract_text_from_file(file_path, password=None):

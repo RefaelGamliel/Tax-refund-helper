@@ -19,6 +19,7 @@ from form135_builder.credit_fields import applicable_credits, localities, meta a
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.official_form import render_official
 from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
+from form135_builder.form_106_parser import GenericForm106Parser
 from form135_builder.section_46_validator import summarize_donations
 from form135_builder.tax_calculator import estimate_refund
 from form135_builder.tax_years import RESIDENT_BASE_CREDIT_POINTS, TAX_YEARS, supported_years, within_refund_window
@@ -59,7 +60,7 @@ def employer_json(e: EmployerYear):
 
 def receipt_json(r: DonationReceipt):
     return {"source_file": os.path.basename(r.source_file), "amount": _num(r.amount), "date": r.date or "",
-            "tax_year": r.tax_year, "institution_number": r.institution_number,
+            "tax_year": r.tax_year, "institution_number": r.institution_number, "institution_name": r.institution_name,
             "section_46": r.section_46_mentioned,
             "name_lines": r.name_lines, "id_hints": r.id_hints,   # for this computer's page only, to find the donor
             "confidence": r.confidence, "warnings": r.warnings}
@@ -108,6 +109,11 @@ async def documents(files: list[UploadFile] = File(...), password: str = Form(""
             item["employer"] = employer_json(doc.parsed)
         elif doc.doc_type == dc.DONATION_RECEIPT and doc.parsed:
             item["receipt"] = receipt_json(doc.parsed)
+        elif doc.doc_type == dc.PAYSLIP:      # not read yet, only told apart by its holder
+            tax_file, employee_id = GenericForm106Parser().extract_ids(doc.pages)
+            item["payslip"] = {"employee_id": employee_id, "tax_year": GenericForm106Parser().extract_year(doc.pages),
+                               "employer_name": GenericForm106Parser().extract_employer_name(doc.pages),
+                               "id_hints": GenericForm106Parser.extract_id_hints(doc.pages, tax_file)}
         elif doc.doc_type == dc.ID_APPENDIX and doc.parsed:
             a = doc.parsed
             item["id_appendix"] = {"personal": a.personal, "spouse": a.spouse, "children": a.children,
