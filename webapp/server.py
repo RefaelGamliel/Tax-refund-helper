@@ -7,11 +7,12 @@ import tempfile
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from form135_builder.checkboxes import GROUPS as CHECKBOX_GROUPS
 from form135_builder.codes import FIELDS_106
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
@@ -64,6 +65,7 @@ def meta():
         "years": [{"year": y, "verified": TAX_YEARS[y]["verified"], "fileable": within_refund_window(y)}
                   for y in supported_years()],
         "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
+        "checkboxes": CHECKBOX_GROUPS,
         "base_credit_points": RESIDENT_BASE_CREDIT_POINTS,
     }
 
@@ -124,6 +126,7 @@ class CalcIn(BaseModel):
     receipts: list[ReceiptIn] = []
     extra_points: float = 0
     personal: dict[str, str] = {}
+    checks: list[str] = []
 
 
 def _year_of(date_text):
@@ -180,7 +183,10 @@ def form135(req: CalcIn):
     employers, s, est, _ = _build(req)
     known = PersonalDetails.__dataclass_fields__
     personal = PersonalDetails(**{k: v for k, v in req.personal.items() if k in known})
-    data = build_form135_data(req.year, personal, employers, s, est)
+    try:
+        data = build_form135_data(req.year, personal, employers, s, est, checks=req.checks)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     pdf, mode = render_form135(data)
     return Response(pdf, media_type="application/pdf",
                     headers={"X-Form-Mode": mode,

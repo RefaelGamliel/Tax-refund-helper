@@ -103,6 +103,15 @@ input[dir="ltr"] { text-align: right; }
 .hint { color: var(--muted); font-weight: 400; font-size: .78rem; }
 .hint.found { color: var(--ok); }
 
+/* form checkboxes */
+.checks { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 14px 0; min-width: 0; }
+.checks legend { float: right; width: 100%; font-weight: 600; margin-bottom: 6px; padding: 0; }
+.check-row { clear: both; flex-direction: row; align-items: flex-start; gap: 10px; padding: 6px 0; font-weight: 400; cursor: pointer; }
+.check-row[hidden] { display: none; }
+.check-row input { width: 18px; height: 18px; flex: none; margin: 2px 0 0; }
+.check-row .hint { display: block; }
+.check-row .code { color: var(--muted); font-size: .8rem; }
+
 /* employer cards */
 .employer { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 14px; }
 .employer.excluded { opacity: .55; }

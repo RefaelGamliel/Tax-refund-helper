@@ -14,6 +14,7 @@ const state = {
   year: null,
   yearTouched: false,
   extraPoints: null,
+  checks: new Set(),   // Form 135 boxes marked by the user
   calc: null,
 };
 let nextId = 1;
@@ -392,6 +393,40 @@ function renderDonationResult() {
     d.excluded.map((x) => `<li class="warn">${file(x.source_file)} לא נכללה: ${esc(x.reason)}</li>`).join("");
 }
 
+// ---------- form checkboxes ----------
+const checkItems = () => state.meta.checkboxes.flatMap((g) => g.items);
+const checkVisible = (item) => (!item.married || isMarried()) && (!item.requires || state.checks.has(item.requires));
+const activeChecks = () => checkItems().filter((i) => state.checks.has(i.key) && checkVisible(i)).map((i) => i.key);
+
+function renderChecks() {
+  $("#checksForm").innerHTML = state.meta.checkboxes.map((g) => `
+    <fieldset class="checks"><legend>${esc(g.title)}</legend>${g.items.map((i) => `
+      <label class="check-row" data-key="${i.key}"><input type="checkbox" name="${i.key}">
+        <span>${esc(i.he)}${i.code ? ` <bdi class="code">${i.code}</bdi>` : ""}
+        ${i.hint ? `<small class="hint">${esc(i.hint)}</small>` : ""}</span></label>`).join("")}
+    </fieldset>`).join("");
+  syncChecks();
+}
+
+function syncChecks() {
+  for (const item of checkItems()) {
+    const row = $(`#checksForm [data-key="${item.key}"]`);
+    row.hidden = !checkVisible(item);
+    $("input", row).checked = state.checks.has(item.key);
+  }
+}
+
+$("#checksForm").addEventListener("change", (e) => {
+  const item = checkItems().find((i) => i.key === e.target.name);
+  if (e.target.checked) {
+    state.checks.add(item.key);
+    // options that contradict each other: the last choice wins
+    for (const other of checkItems())
+      if (item.exclusive && other !== item && other.exclusive === item.exclusive) state.checks.delete(other.key);
+  } else state.checks.delete(item.key);
+  syncChecks();
+});
+
 // ---------- calculation ----------
 function payload() {
   const personal = {};
@@ -407,6 +442,7 @@ function payload() {
     })),
     receipts: state.receipts.filter((r) => r.amount).map((r) => ({ source_file: r.source_file, amount: r.amount, date: r.date, include: r.include })),
     extra_points: state.extraPoints || 0,
+    checks: activeChecks(),
     personal,
   };
 }
@@ -477,7 +513,9 @@ function renderMissing() {
     if (sid && !validIsraeliId(sid)) missing.push("מספר זהות תקין של בן/בת הזוג");
   }
   if (!incomeTotals().income) missing.push("הכנסה ממשכורת");
-  $("#missing").innerHTML = missing.length ? `<li class="warn">חסרים פרטים: ${missing.join(", ")}</li>` : "";
+  const scope = activeChecks().some((k) => k === "income_both" || k === "income_own");
+  $("#missing").innerHTML = (missing.length ? `<li class="warn">חסרים פרטים: ${missing.join(", ")}</li>` : "") +
+    (scope ? "" : `<li>לא סומן על הכנסות של מי הדו"ח. אפשר לסמן בשלב "פרטים אישיים", תחת "סימונים בטופס".</li>`);
   $("#generate").disabled = missing.length > 0;
 }
 
@@ -493,6 +531,7 @@ for (const idInput of $$("[name=id_number], [name=spouse_id_number]")) {
 }
 $("#personalForm").elements.marital_status.addEventListener("change", () => {
   $("#spouseSection").hidden = !isMarried();
+  syncChecks();
 });
 for (const f of ["#personalForm", "#spouseForm"])
   $(f).addEventListener("input", () => { if (state.step === 5) renderMissing(); });
@@ -512,8 +551,8 @@ $("#generate").addEventListener("click", async () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     const mode = res.headers.get("X-Form-Mode");
     $("#genNote").textContent = {
-      official: "הטופס הרשמי מולא. יש לעבור עליו, לסמן את המשבצות הרלוונטיות בחלק א' ולחתום לפני ההגשה.",
-      official_adapted: `הטופס מולא על גבי הטופס הרשמי, עם עדכון השנה ל-${state.year}. יש לעבור עליו, לסמן את המשבצות הרלוונטיות בחלק א' ולחתום לפני ההגשה.`,
+      official: "הטופס הרשמי מולא. יש לעבור עליו, לבדוק את הסימונים ולחתום לפני ההגשה.",
+      official_adapted: `הטופס מולא על גבי הטופס הרשמי, עם עדכון השנה ל-${state.year}. יש לעבור עליו, לבדוק את הסימונים ולחתום לפני ההגשה.`,
       summary: "עדיין אין תבנית של הטופס הרשמי, ולכן הופק דף ריכוז נתונים לפי קודים.",
     }[mode] || "";
     toast("הקובץ ירד למחשב");
@@ -601,6 +640,7 @@ async function pollSimulator() {
 // ---------- init ----------
 (async function init() {
   state.meta = await (await fetch("/api/meta")).json();
+  renderChecks();
   autoYear();
   go(1);
 })();

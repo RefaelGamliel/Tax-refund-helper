@@ -57,6 +57,7 @@ class PersonalDetails:
     city: str = ""
     zip_code: str = ""
     phone: str = ""
+    email: str = ""
     marital_status: str = ""       # in the tax year
     sex: str = ""                  # "זכר" / "נקבה"
     bank_name: str = ""

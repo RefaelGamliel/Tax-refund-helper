@@ -97,6 +97,7 @@
           <small class="hint">המצב ב-31 בדצמבר של שנת המס, לא המצב היום.</small>
         </label>
         <label><span>טלפון</span><input name="phone" inputmode="tel" dir="ltr" placeholder="050-0000000"></label>
+        <label><span>דואר אלקטרוני</span><input name="email" type="email" dir="ltr" placeholder="name@example.com"></label>
         <label class="wide"><span>רחוב ומספר בית</span><input name="address" placeholder="לדוגמה: הרצל 10"></label>
         <label><span>יישוב</span><input name="city" placeholder="לדוגמה: ירושלים"></label>
         <label><span>מיקוד</span><input name="zip_code" inputmode="numeric" maxlength="7" dir="ltr" placeholder="7 ספרות"></label>
@@ -123,6 +124,12 @@
         <label><span>סניף</span><input name="bank_branch" inputmode="numeric" dir="ltr" placeholder="3 ספרות"></label>
         <label><span>מספר חשבון</span><input name="bank_account" inputmode="numeric" dir="ltr" placeholder="מספר החשבון"></label>
       </form>
+    </div>
+    <div class="card">
+      <h2>סימונים בטופס</h2>
+      <p class="muted">כל מה שיסומן כאן יסומן ב-X בטופס 135. אלה הצהרות שלך, ולכן שום דבר לא מסומן מראש.</p>
+      <form id="checksForm" autocomplete="off"></form>
+      <p class="muted small">סימון נקודות זיכוי לא משנה את ההערכה בשלב הבא. שם מזינים את מספר הנקודות בנפרד. הסימונים לא נשלחים לסימולטור.</p>
     </div>
     <div class="actions"><button class="btn" data-prev>חזרה</button><button class="btn primary" data-next>המשך</button></div>
   </section>

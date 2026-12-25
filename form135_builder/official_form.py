@@ -86,6 +86,11 @@ def _font_paths():
     return _find_font(), bold or _find_font()
 
 
+def load_layout(template_year):
+    with open(os.path.join(TEMPLATES_DIR, f"layout_{template_year}.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
 def render_official(data, template_year=None) -> bytes:
     from bidi.algorithm import get_display
     from pypdf import PdfReader, PdfWriter
@@ -95,8 +100,7 @@ def render_official(data, template_year=None) -> bytes:
 
     template_year = template_year or pick_template(data.tax_year)
     template = os.path.join(TEMPLATES_DIR, f"form135_{template_year}.pdf")
-    with open(os.path.join(TEMPLATES_DIR, f"layout_{template_year}.json"), encoding="utf-8") as f:
-        layout = json.load(f)
+    layout = load_layout(template_year)
     codes, years, sizes = _analyze(template, layout.get("code_occurrence_max_top", 10_000))
 
     regular, bold = _font_paths()
@@ -152,6 +156,16 @@ def render_official(data, template_year=None) -> bytes:
         c.setFont("F135B", 8)
         c.drawCentredString(ms["boxes"][p["marital_status"]] + ms["size"] / 2, y_of(ms["page"], ms["y"]), "X")
 
+    # boxes marked with X
+    for key in data.checks:
+        box = layout.get("checkboxes", {}).get(key)
+        if not box:
+            continue
+        c = canvases[box["page"]]
+        size = box["h"] * 1.3
+        c.setFont("F135B", size)
+        c.drawCentredString(box["x"] + box["w"] / 2, y_of(box["page"], box["y"] + box["h"] / 2 + size * 0.36), "X")
+
     # amounts by code
     off = layout["code_offset"]
     amounts = dict(data.codes)
@@ -186,6 +200,7 @@ def render_official(data, template_year=None) -> bytes:
             c.drawString(x0, y_of(pi, baseline), new)
 
     for c in canvases.values():
+        c.showPage()   # emits the page even when nothing was written on it
         c.save()
 
     reader = PdfReader(template)
