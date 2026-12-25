@@ -12,9 +12,9 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from form135_builder.checkboxes import GROUPS as CHECKBOX_GROUPS
+from form135_builder.checkboxes import GROUPS as CHECKBOX_GROUPS, applicable_checks
 from form135_builder.codes import FIELDS_106
-from form135_builder.credit_fields import meta as credit_meta
+from form135_builder.credit_fields import applicable_credits, meta as credit_meta
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
 from form135_builder.section_46_validator import summarize_donations
@@ -201,8 +201,10 @@ def form135(req: CalcIn):
 @app.post("/api/simulator")
 def open_official_simulator(req: CalcIn):
     """Opens the Tax Authority simulator in a browser window on this computer, pre-filled.
-    Sent to the site: amounts by code, marital status, sex and birth year/month. No names or ID numbers."""
+    Sent to the site: amounts by code, marital status, sex, birth year/month and the credit-point
+    details listed in simulator/details.py. No names, ID numbers, contact or bank details."""
     from simulator import official
+    from simulator.details import build_details, manual_reminders
     employers, s, est, _ = _build(req)
     data = build_form135_data(req.year, PersonalDetails(), employers, s)
     codes = {k: float(v) for k, v in data.codes.items() if v}
@@ -210,10 +212,16 @@ def open_official_simulator(req: CalcIn):
         codes.setdefault("040", codes["042"])
     status = req.personal.get("marital_status", "")
     married = True if status == "נשוי/אה" else (False if status else None)
+    try:
+        checks = applicable_checks(req.checks, bool(married))
+        credits = applicable_credits(req.credits, bool(married), checks)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     if not _playwright_available():
         return {"started": False, "error": "playwright_missing", "python": sys.executable}
-    started = official.start_in_background(req.year, codes, married, official.people_from_personal(req.personal))
-    return {"started": started, "codes": sorted(codes), "url": official.simulator_url(req.year)}
+    started = official.start_in_background(req.year, codes, married, official.people_from_personal(req.personal),
+                                           build_details(checks, credits))
+    return {"started": started, "codes": sorted(codes), "manual": manual_reminders(credits), "url": official.simulator_url(req.year)}
 
 
 def _playwright_available():

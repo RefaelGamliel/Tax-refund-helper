@@ -3,11 +3,16 @@
 # form, and the arrival dates in part 1). Box marks are in checkboxes.py.
 # Positions are in templates/layout_<year>.json under "credit_fields".
 #
-# They are only printed on the form: the refund estimate does not use them.
+# They are printed on the form and sent to the official simulator
+# (simulator/details.py); the refund estimate does not use them.
 import datetime
 
-CHILD_AGES = [{"key": "born", "he": "נולדו בשנת המס"}, {"key": "1_5", "he": "מלאו 1-5"},
-              {"key": "6_17", "he": "מלאו 6-17"}, {"key": "18", "he": "מלאו 18"}]
+# The finest split any tax year needs. The form and each year of the simulator
+# use wider columns, summed from these.
+CHILD_AGES = [{"key": "born", "he": "נולדו בשנת המס"}, {"key": "1_2", "he": "1-2"}, {"key": "3", "he": "3"},
+              {"key": "4_5", "he": "4-5"}, {"key": "6_12", "he": "6-12"}, {"key": "13_17", "he": "13-17"},
+              {"key": "18", "he": "18"}]
+FORM_COLUMNS = {"born": ["born"], "1_5": ["1_2", "3", "4_5"], "6_17": ["6_12", "13_17"], "18": ["18"]}
 
 # who: None = everyone, "married" / "single" = only then
 CHILD_ROWS = [
@@ -101,6 +106,21 @@ def applicable_credits(values, married, checks=()) -> dict:
             present = [prefix + k in out for k in group]
             if any(present) and not all(present):
                 raise ValueError(f"incomplete details: {', '.join(prefix + k for k in group)}")
+    return out
+
+
+def sum_ages(credits, code, ages) -> int:
+    return sum(int(credits.get(f"children_{code}_{age}", 0)) for age in ages)
+
+
+def form_values(credits) -> dict:
+    """The details as Form 135 prints them: children summed into its four columns."""
+    out = {k: v for k, v in credits.items() if not k.startswith("children_")}
+    for row in CHILD_ROWS:
+        for column, ages in FORM_COLUMNS.items():
+            total = sum_ages(credits, row["code"], ages)
+            if total:
+                out[f"children_{row['code']}_{column}"] = str(total)
     return out
 
 

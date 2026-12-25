@@ -115,6 +115,7 @@ input[dir="ltr"] { text-align: right; }
 .credits td .hint { display: block; }
 .credits td .code { color: var(--muted); font-size: .8rem; }
 .credits td input { max-width: 170px; }
+#childrenTable td input { min-width: 52px; padding: 7px 8px; }
 
 /* employer cards */
 .employer { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 14px; }

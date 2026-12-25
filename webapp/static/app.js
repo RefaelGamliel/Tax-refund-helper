@@ -657,10 +657,14 @@ function actionButton(label, onClick) {
   return b;
 }
 
+let simManual = [];   // details the user has to complete in the site's own wizards
+
 async function openSimulator() {
   if (!incomeTotals().income) return simNote('יש להזין קודם הכנסה ומס שנוכה בשלב "הכנסות".');
+  if (creditErrors().length) return simNote(`יש לתקן קודם את הפרטים לנקודות זיכוי: ${esc(creditErrors().join("; "))}`);
   simNote("פותח את הסימולטור...");
   const r = await post("/api/simulator", payload());
+  simManual = r.manual || [];
   if (r.error === "playwright_missing") {
     simNote(`כדי לפתוח את הסימולטור צריך רכיב בשם Playwright, שעדיין לא מותקן בסביבה שמריצה את הכלי.
       <br>אפשר להתקין אותו בלחיצה (לוקח כדקה):`);
@@ -695,9 +699,15 @@ async function pollSimulator() {
     loading: "טוען את אתר רשות המסים...",
     choose_year: `החלון נפתח בדף הראשי של הסימולטור. בחרו בו את דו"ח השכירים לשנת ${state.year}, והסכומים ימולאו מעצמם.`,
     waiting_for_form: `החלון נפתח. אם מופיע תפריט או דף פתיחה — בחרו בו את דו"ח השכירים לשנת ${state.year}, והסכומים ימולאו מעצמם.`,
-    filled: "הסכומים מולאו בסימולטור. השלימו את מה שחסר ולחצו שם על \"חישוב\".",
+    filled: "הסכומים והפרטים מולאו בסימולטור. השלימו את מה שחסר ולחצו שם על \"חישוב\".",
   }[r.status];
-  if (live) { simNote(live); return setTimeout(pollSimulator, 1500); }
+  if (live) {
+    const list = (title, items) => (items?.length ? `<div>${title}</div><ul class="steps-list">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
+    simNote(live + (r.status !== "filled" ? "" :
+      list('את אלה צריך להשלים שם בלחיצה על "למילוי", כי האתר שואל עליהם שאלות נוספות:', simManual) +
+      list("את אלה לא הצלחנו למלא. בדקו אותם באתר:", r.missing)));
+    return setTimeout(pollSimulator, 1500);
+  }
   if (r.status === "closed") return simNote("חלון הסימולטור נסגר.");
   if (r.status !== "error") return;
   if (r.detail === "browser_missing") {

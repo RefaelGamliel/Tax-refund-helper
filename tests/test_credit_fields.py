@@ -4,7 +4,7 @@ import pdfplumber
 import pytest
 from fastapi.testclient import TestClient
 
-from form135_builder.credit_fields import SPECS, applicable_credits
+from form135_builder.credit_fields import CHILD_ROWS, FORM_COLUMNS, SPECS, applicable_credits, form_values
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.models import PersonalDetails
 from form135_builder.official_form import load_layout
@@ -21,7 +21,14 @@ def _chars(credits, status, checks=()):
 
 
 def test_every_field_has_a_position():
-    assert set(load_layout(2019)["credit_fields"]) == set(SPECS)
+    children = {f"children_{r['code']}_{c}" for r in CHILD_ROWS for c in FORM_COLUMNS}
+    others = {k for k in SPECS if not k.startswith("children_")}
+    assert set(load_layout(2019)["credit_fields"]) == children | others
+
+
+def test_children_are_summed_into_the_form_columns():
+    credits = {"children_260_1_2": "1", "children_260_4_5": "2", "children_260_13_17": "1", "code_023": "1"}
+    assert form_values(credits) == {"children_260_1_5": "3", "children_260_6_17": "1", "code_023": "1"}
 
 
 def test_values_are_printed_at_their_positions():
@@ -29,7 +36,7 @@ def test_values_are_printed_at_their_positions():
     values = {}
     for n, (key, spec) in enumerate(SPECS.items()):
         if spec["who"] != "single":
-            values[key] = {"date": "2015-03-27", "year": "2018"}.get(spec["type"], str(n % 9 + 1))
+            values[key] = {"date": "2015-03-27", "year": "2018"}.get(spec["type"], str(n % 3 + 1))
     chars = _chars(values, "נשוי/אה", ["new_immigrant"])
 
     def digits(page, x, y, reach):
@@ -37,7 +44,7 @@ def test_values_are_printed_at_their_positions():
                        if p == page and abs(cx - x) <= reach and -1 < bottom - y < 4)
         return "".join(t for _, t in found)
 
-    for key, value in values.items():
+    for key, value in form_values(values).items():
         s = spots[key]
         if "cells" in s:
             got = "".join(digits(s["page"], x, s["y"], 3) for x in s["cells"])
@@ -60,7 +67,7 @@ def test_rules():
 
 
 def test_api():
-    body = {"year": 2024, "personal": {"marital_status": "רווק/ה"}, "credits": {"children_260_1_5": "2"}}
+    body = {"year": 2024, "personal": {"marital_status": "רווק/ה"}, "credits": {"children_260_1_2": "2"}}
     assert client.post("/api/form135", json=body).status_code == 200
     assert client.post("/api/form135", json={**body, "credits": {"study_year": "2018"}}).status_code == 422
     assert {r["code"] for r in client.get("/api/meta").json()["credits"]["children"]} == {"260", "262", "190", "291", "022"}

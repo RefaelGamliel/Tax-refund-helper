@@ -13,6 +13,8 @@ import os
 import re
 from functools import lru_cache
 
+from .credit_fields import form_values
+
 TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "templates")
 BOLD_FONTS = [r"C:\Windows\Fonts\arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
               "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"]
@@ -167,7 +169,7 @@ def render_official(data, template_year=None) -> bytes:
         c.drawCentredString(box["x"] + box["w"] / 2, y_of(box["page"], box["y"] + box["h"] / 2 + size * 0.36), "X")
 
     # credit-point details: numbers and dates
-    for key, value in data.credits.items():
+    for key, value in form_values(data.credits).items():
         spot = layout.get("credit_fields", {}).get(key)
         if not spot:
             continue

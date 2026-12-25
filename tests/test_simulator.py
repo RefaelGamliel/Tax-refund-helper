@@ -123,3 +123,100 @@ def test_fill_people_on_saved_page():
         assert page.input_value("#ledabz") == "1992" and page.input_value("#ledambz") == "11"
         assert page.is_checked("#femaleBz")
         browser.close()
+
+
+def test_only_listed_details_are_sent():
+    from simulator.details import build_details, manual_reminders
+    credits = {"children_260_3": "1", "code_023": "1", "aliyah_date": "2015-03-27", "study_year": "2018",
+               "spouse_study_year": "2016"}
+    d = build_details(["income_own", "internet_income", "notify_email", "code_029", "blind_filer"], credits)
+    assert d == {"checks": ["blind_filer", "code_029"], "fields": {"code_023": "1"}, "children": {"children_260_3": "1"}}
+    reminders = manual_reminders(credits)
+    assert len(reminders) == 3 and "27/03/2015" in reminders[0]
+
+
+def test_api_sends_details_without_identifying_data(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import webapp.server as srv
+    from simulator import official
+    sent = {}
+    monkeypatch.setattr(srv, "_playwright_available", lambda: True)
+    monkeypatch.setattr(official, "start_in_background", lambda *a: sent.update(args=a) or True)
+    body = {"year": 2024, "employers": [{"employer_name": "SECRET", "fields": {"taxable_income": 100000}}],
+            "personal": {"first_name": "SECRET", "id_number": "000000018", "email": "SECRET@x.y", "address": "SECRET",
+                         "phone": "0500000000", "bank_account": "123456", "marital_status": "רווק/ה",
+                         "birth_date": "1990-05-17", "sex": "זכר"},
+            "checks": ["code_026", "household_no"], "credits": {"children_260_3": "2"}}
+    client = TestClient(srv.app)
+    assert client.post("/api/simulator", json=body).json()["started"]
+    assert sent["args"][4]["checks"] == ["code_026", "household_no"]
+    text = repr(sent["args"])
+    for secret in ("SECRET", "000000018", "0500000000", "123456", "1990-05"):
+        assert secret not in text
+    assert client.post("/api/simulator", json={**body, "credits": {"study_year": "2018"}}).status_code == 422
+
+
+# hidden value: two digits per column, oldest first; the columns depend on the tax year
+CHILD_LAYOUTS = {2021: (["_18", "_6_17", "_1_5", "Nolad"], "01020301"),
+                 2022: (["_18", "_13_17", "_6_12", "_1_5", "Nolad"], "0101010301"),
+                 2024: (["_18", "_6_17", "_4_5", "_3", "_1_2", "Nolad"], "010201010101")}
+
+
+def test_children_follow_each_years_columns():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from simulator.details import build_details, fill_details
+    credits = {f"children_260_{a}": "1" for a in ("born", "1_2", "3", "4_5", "6_12", "13_17", "18")}
+    details = build_details([], credits)
+    with sync_api.sync_playwright() as p:
+        browser = _launch_browser(p)
+        page = browser.new_page()
+        for year, (columns, packed) in CHILD_LAYOUTS.items():
+            page.set_content("<input type=hidden id=txt260>" +
+                             "".join(f"<input readonly id=txt260{c}>" for c in columns))
+            assert fill_details(page, details) == []
+            assert page.locator("#txt260").evaluate("e => e.value") == packed, year
+            assert page.input_value("#txt260_18") == "1"
+        page.set_content("<input type=hidden id=txt260><input id=txt260_18><input id=txt260_new>")
+        assert fill_details(page, details) == ["ילדים (260)"]     # unknown columns: nothing is guessed
+        browser.close()
+
+
+@pytest.mark.skipif(not os.path.exists(FIXTURE), reason="no fixture")
+def test_fill_details_on_saved_page():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from simulator.details import build_details
+    details = build_details(["blind_filer", "code_029"], {
+        "code_023": "1", "discharge_month": "7", "discharge_year": "2020", "service_months": "32",
+        "children_260_born": "1", "children_260_13_17": "2"})
+    with sync_api.sync_playwright() as p:
+        browser = _launch_browser(p)
+        page = browser.new_page()
+        page.route("**/*", lambda r: r.abort() if not r.request.url.startswith("file:") else r.continue_())
+        page.goto("file://" + FIXTURE)
+        _, missing = fill_page(page, {"158": 1}, married=False, wait_ms=5000, details=details)
+        assert missing == []
+        assert page.is_checked("#chk109") and page.is_checked("#chk029")
+        assert page.input_value("#txt224mm") == "7" and page.input_value("#txt224yyyy") == "2020"
+        assert page.input_value("#txt024") == "32" and page.input_value("#txt023") == "1"
+        assert page.input_value("#txt260Nolad") == "1" and page.input_value("#txt260_13_17") == "2"
+        browser.close()
+
+
+def test_year_is_chosen_from_the_list_on_the_main_page():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from simulator.official import _open_year_from_main, _year_not_offered
+    main = """<html><body><a hidden href="DochSchirim22.aspx">2022</a>
+      <select id=ddlYears onchange="location='DochSchirim'+this.value.slice(2)+'.aspx'">
+      <option>-</option><option>2023</option><option>2022</option></select></body></html>"""
+    with sync_api.sync_playwright() as p:
+        browser = _launch_browser(p)
+        page = browser.new_page()
+        page.route("https://sim.test/**", lambda r: r.fulfill(
+            body=main if r.request.url.endswith("main.aspx") else "<input id=txt158>", content_type="text/html"))
+        page.goto("https://sim.test/main.aspx")
+        assert _year_not_offered(page, 2019) and not _year_not_offered(page, 2022)
+        assert _open_year_from_main(page, 2022)
+        page.wait_for_selector("#txt158")
+        assert page.url.endswith("DochSchirim22.aspx")
+        browser.close()

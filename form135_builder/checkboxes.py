@@ -2,6 +2,7 @@
 # The boxes a filer can mark with X on Form 135 (marital status is separate).
 # Positions are in templates/layout_<year>.json under "checkboxes".
 #
+# "simulator_only" items have no box on the form.
 # Nothing is marked automatically: these are the filer's own declarations.
 
 GROUPS = [
@@ -13,6 +14,10 @@ GROUPS = [
          "married": True, "exclusive": "spouse_report"},
         {"key": "spouse_no_income", "he": "אין הכנסה לבן/בת זוגי", "married": True, "exclusive": "spouse_report"},
         {"key": "blind_disabled", "he": "אני או בן/בת זוגי עיוור/נכה לפי סעיף 9(5) לפקודה"},
+        {"key": "blind_filer", "he": "הסעיף הקודם נוגע אליי", "requires": "blind_disabled", "simulator_only": True,
+         "hint": "לסימולטור בלבד. בטופס יש משבצת אחת לשניכם"},
+        {"key": "blind_spouse", "he": "הסעיף הקודם נוגע לבן/בת הזוג", "requires": "blind_disabled",
+         "simulator_only": True, "married": True},
     ]},
     {"title": "עולה חדש או תושב חוזר (אני או בן/בת זוגי)", "items": [
         {"key": "new_immigrant", "he": "עולה חדש"},

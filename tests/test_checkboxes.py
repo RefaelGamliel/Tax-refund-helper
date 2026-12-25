@@ -27,7 +27,7 @@ def _render(checks, status="נשוי/אה"):
 
 def test_every_item_has_a_real_box_on_the_form():
     boxes = load_layout(2019)["checkboxes"]
-    assert set(boxes) == set(ITEMS)
+    assert set(boxes) == {k for k, item in ITEMS.items() if not item.get("simulator_only")}
     with pdfplumber.open("form135_builder/templates/form135_2019.pdf") as doc:
         for key, b in boxes.items():
             assert any(abs(r["x0"] - b["x"]) < 0.3 and abs(r["top"] - b["y"]) < 0.3
@@ -38,7 +38,7 @@ def test_every_item_has_a_real_box_on_the_form():
                                       ("income_both", "spouse_separate", "household_yes")])
 def test_marks_land_inside_exactly_the_chosen_boxes(left_out):
     # contradictory boxes can't be marked together, so two renders cover all of them
-    checks = [k for k in ITEMS if k not in left_out]
+    checks = [k for k, item in ITEMS.items() if k not in left_out and not item.get("simulator_only")]
     boxes = load_layout(2019)["checkboxes"]
     before, after = _marks(_render([])), _marks(_render(checks))
     assert len(after) - len(before) == len(checks)

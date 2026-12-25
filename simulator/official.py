@@ -4,13 +4,15 @@
 #
 # The simulator names its fields after the form codes (txt158, txt042, ...),
 # so filling is a direct mapping. Sent: amounts, marital status, sex and birth
-# year/month of each spouse —
-# no name or ID number. The user reviews, completes anything else (children,
-# credit points, etc.) and clicks "חישוב" themselves.
+# year/month of each spouse, and the credit-point details in details.py —
+# no name or ID number. The user reviews, completes the site's own wizards
+# (immigration, returning resident, studies) and clicks "חישוב" themselves.
 #
 # Requires (on the user's computer):  pip install playwright
 # Uses the installed Google Chrome; otherwise run once:  playwright install chromium
 import threading
+
+from .details import fill_details
 
 BASE = "https://secapp.taxes.gov.il/shSimulatorMas"
 
@@ -46,12 +48,24 @@ def _try_click(loc) -> bool:
     return False
 
 
+def _year_not_offered(page, year: int) -> bool:
+    years = page.locator("select#ddlYears option")
+    return years.count() > 0 and str(year) not in [t.strip() for t in years.all_inner_texts()]
+
+
 def _open_year_from_main(page, year: int) -> bool:
     """On the simulator's home page, click the visible link to the salaried-employee report
     for `year`. Returns True if already on the form or a link was clicked; False if the user
     needs to choose manually."""
     if _on_form(page):
         return True
+    years = page.locator("select#ddlYears")
+    if years.count():
+        try:
+            years.select_option(label=str(year), timeout=5000)   # the page navigates by itself
+            return True
+        except Exception:
+            pass
     yy = f"{year % 100:02d}"
     if _try_click(page.locator(f"a[href*='DochSchirim{yy}' i], [onclick*='DochSchirim{yy}' i]")):
         return True
@@ -120,7 +134,7 @@ def _fill_people(page, people: dict):
 
 
 def fill_page(page, codes: dict, married: bool | None, year: int | None = None, wait_ms: int = 300_000, stop=None,
-              people: dict | None = None):
+              people: dict | None = None, details: dict | None = None):
     """Fill an already-open simulator page. Waits (up to wait_ms) for the form to appear,
     so the user can navigate through the site's menu if the direct link redirects."""
     if not _wait(page, stop, lambda: page.locator("#txt158").count() > 0, wait_ms / 1000):
@@ -139,6 +153,7 @@ def fill_page(page, codes: dict, married: bool | None, year: int | None = None, 
         page.fill(sel, str(int(round(float(value)))))
         page.dispatch_event(sel, "blur")
         filled.append(code)
+    missing += fill_details(page, details)
     if filled:
         page.locator(f"#txt{filled[0]}").scroll_into_view_if_needed()
     return filled, missing
@@ -151,15 +166,15 @@ def _launch(playwright):
         return playwright.chromium.launch(headless=False)
 
 
-_state = {"thread": None, "stop": None, "status": "idle", "detail": ""}
+_state = {"thread": None, "stop": None, "status": "idle", "detail": "", "missing": []}
 
 
 def _set(status, detail=""):
-    _state.update(status=status, detail=detail)
+    _state.update(status=status, detail=detail, missing=[])
 
 
 def open_simulator(year: int, codes: dict, married: bool | None, url: str | None = None, stop=None,
-                   people: dict | None = None):
+                   people: dict | None = None, details: dict | None = None):
     """Blocking: opens the browser, fills the form, and keeps the window open until the user
     closes it or a new session is requested."""
     from playwright.sync_api import sync_playwright
@@ -177,6 +192,8 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
                 page.goto(MAIN_URL, wait_until="domcontentloaded")
                 if _is_error_page(page):
                     raise RuntimeError(f"site_error: {page.url}")
+                if _year_not_offered(page, year):
+                    raise RuntimeError(f"year_unavailable: {year}")
                 if not _open_year_from_main(page, year):
                     _set("choose_year", page.url)
                 else:
@@ -184,8 +201,10 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
                     if _is_error_page(page):
                         raise RuntimeError(f"year_unavailable: {year}")
             _set("waiting_for_form", page.url)
-            filled, missing = fill_page(page, codes, married, year, stop=stop, people=people)
+            filled, missing = fill_page(page, codes, married, year, stop=stop, people=people,
+                                        details=details)
             _set("filled", f"filled={len(filled)} missing={','.join(missing)}")
+            _state["missing"] = missing
             _wait(page, stop, lambda: False, timeout_s=10 ** 9)   # until closed / replaced
             return filled, missing
         finally:
@@ -195,7 +214,7 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
                 pass
 
 
-def start_in_background(year, codes, married, people=None):
+def start_in_background(year, codes, married, people=None, details=None):
     """Used by the local web server. A previous session (if any) is closed first, so the
     button always opens a fresh, pre-filled window."""
     old, old_stop = _state.get("thread"), _state.get("stop")
@@ -206,7 +225,7 @@ def start_in_background(year, codes, married, people=None):
 
     def run():
         try:
-            open_simulator(year, codes, married, stop=stop, people=people)
+            open_simulator(year, codes, married, stop=stop, people=people, details=details)
             _set("closed")
         except Cancelled:
             if not stop.is_set():
@@ -226,4 +245,4 @@ def start_in_background(year, codes, married, people=None):
 
 
 def status():
-    return {"status": _state["status"], "detail": _state["detail"]}
+    return {"status": _state["status"], "detail": _state["detail"], "missing": _state["missing"]}
