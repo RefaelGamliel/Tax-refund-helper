@@ -1,4 +1,5 @@
 # Amounts, institution names and files that hold several receipts. All details are invented.
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -100,3 +101,12 @@ def test_handwritten_receipts_are_not_swallowed():
     pages = [scanned(["עמותה מס' 580000000", "סך ₪"], page_num=n) for n in (1, 2)]
     receipts = parse_donations(pages, "bundle.pdf")
     assert [r.pages for r in receipts] == [[1], [2]] and all(r.amount is None and r.warnings for r in receipts)
+
+
+@pytest.mark.parametrize("year", [2019, 2020])
+def test_lowest_donation_is_the_one_in_the_notes_of_the_official_form(year):
+    import pypdfium2
+    from form135_builder.tax_years import TAX_YEARS
+    form = pypdfium2.PdfDocument(f"form135_builder/templates/form135_{year}.pdf")
+    text = " ".join(form[3].get_textpage().get_text_range().split())
+    assert re.search(rf"המזערי המזכה לשנת המס {year} הוא (\d+)", text).group(1) == str(TAX_YEARS[year]["donation_min"])

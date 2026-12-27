@@ -6,7 +6,7 @@
 const storage = (() => {
   const VERSION = 1;
   const FORMS = ["#personalForm", "#spouseForm", "#bankForm"];
-  const KEPT = ["step", "employers", "receipts", "year", "yearTouched", "credits", "amounts", "children", "autoId", "sim"];
+  const KEPT = ["step", "employers", "receipts", "year", "yearTouched", "credits", "amounts", "autoAmounts", "children", "autoId", "sim"];
   const channel = "BroadcastChannel" in window ? new BroadcastChannel("form135") : null;
   let db = null, last = "", stopped = false, saving = Promise.resolve();
 
@@ -94,6 +94,7 @@ const storage = (() => {
     tx.objectStore("files").clear();
     await finished(tx);
     channel?.postMessage("cleared");
+    sessionStorage.setItem("cleared", "1");
     location.reload();
   }
 
@@ -117,8 +118,10 @@ const storage = (() => {
     }
     last = snapshot();
     if (channel) channel.onmessage = () => { stopped = true; location.reload(); };     // deleted in another tab
-    $("#clearAll").hidden = false;
-    $("#clearAll").onclick = () => { if (confirm("למחוק את כל המסמכים, הפרטים והחתימות שנשמרו בדפדפן הזה? אי אפשר לבטל.")) clear(); };
+    if (sessionStorage.getItem("cleared")) note("כל הנתונים נמחקו מהדפדפן.");
+    sessionStorage.removeItem("cleared");
+    $("#clearAll").hidden = $("#cleanupCard").hidden = false;
+    $("#clearAll").onclick = $("#clearDone").onclick = () => { if (confirm("למחוק את כל המסמכים, הפרטים והחתימות שנשמרו בדפדפן הזה? אי אפשר לבטל.")) clear(); };
     setInterval(save, 1500);
     document.addEventListener("visibilitychange", save);
     window.addEventListener("pagehide", save);

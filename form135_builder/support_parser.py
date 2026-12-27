@@ -52,8 +52,8 @@ SIGNS = [
     ("divorce", [r"גירושין|דמי\s+מזונות", r"בית\s+(?:ה)?(?:דין|משפט)|פסק\s+דין|הסכם|תעודת"]),
     ("studies", [r"זכא(?:ות|י|ית)\s+לתואר|תעודת\s+מקצוע|(?:סיו?ם|סיימה?|השלימה?)\s+(?:את\s+)?(?:כל\s+)?(?:ה)?(?:חובות\w*\s+)?(?:ה)?(?:לימוד|תואר)",
                  r"אוניברסיט|מכללה|מכללת|סמינר|מכון|מוסד|תואר"]),
-    ("bank_proof", [r"ניהול\s+(?:ה)?חשבון|פרטי\s+(?:ה)?חשבון|אישור\s+(?:על\s+)?(?:קיום\s+|בעלות\s+)?(?:ב)?(?:ה)?חשבון|שלמו\s+לפקודת|IBAN", r"בנק|IBAN", r"סניף|IBAN"]),
-    ("btl", [r"(?:ה)?מוסד\s+לביטוח\s+לאומי|ביטוח\s+לאומי", r"אישור", r"דמי\s|תגמול|קצבת|גמל"]),
+    ("bank_proof", [r"ניהול\s+(?:ה)?חשבון|פרטי\s+(?:ה)?חשבון|אישור\s+(?:על\s+)?(?:קיום\s+|בעלות\s+)?(?:ב)?(?:ה)?חשבון|שלמו\s+לפקודת|IBAN", r"בנק|IBAN|דיסקונט", r"סניף|IBAN"]),
+    ("btl", [r"(?:ה)?מוסד\s+לביטוח\s+לאומי|ביטוח\s+לאומי", r"אישור", r"דמי\s|תגמול|קצבת|גמל|אבטלה"]),
     ("insurance", [r"קופת\s+(?:ה)?גמל|קרן\s+(?:ה)?פנסיה|ביטוח\s+(?:ה)?חיים|ביטוח\s+מנהלים", r"אישור\s+(?:שנתי|למס|על|מס)|לצורכי?\s+מס|לצרכי\s+מס"]),
 ]
 
@@ -61,6 +61,8 @@ SIGNS = [
 BANKS = {"לאומי": "10", "דיסקונט": "11", "הפועלים": "12", "פועלים": "12", "אוצר החייל": "14", "מרכנתיל": "17",
          "מזרחי": "20", "הבינלאומי": "31", "בינלאומי": "31", "יהב": "4", "מסד": "46", "פאגי": "52", "ירושלים": "54",
          "וואן זירו": "18", "one zero": "18"}
+# names that mean only a bank. Mercantile is first: its full name includes its owner's, Discount
+BANK_HEADINGS = [("מרכנתיל", "17"), ("דיסקונט", "11"), ("הפועלים", "12"), ("טפחות", "20"), ("הבינלאומי", "31"), ("יהב", "4")]
 BANK_CODES = {*BANKS.values(), "9", "13", "26", "3"}
 MAX_REGULAR_SERVICE = 36       # months
 FORM_WORDS = {"רחוב"}          # a village, and also a word printed on every form
@@ -70,7 +72,7 @@ FORM_WORDS = {"רחוב"}          # a village, and also a word printed on every
 class SupportDocument:
     source_file: str
     type: str
-    details: dict = field(default_factory=dict)   # credit_fields keys without "spouse_", or bank_* keys
+    details: dict = field(default_factory=dict)   # credit_fields keys without "spouse_", or bank_* / btl_* keys
     employee_id: str = ""                         # whose document it is, when an ID is printed
     id_hints: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
@@ -242,14 +244,94 @@ def _read_bank(rows, text, doc):
         account = account or _near(rows, r"(?:מספר|מס['׳]?)\s*(?:ה)?חשבון|(?<![א-ת])(?:ה)?חשבון(?:\s+(?:מספר|מס['׳]?))",
                                    number(r"(?<!\d)(\d[\d/-]{2,13}\d)(?!\d)")) or ""
     if not bank:
-        names = {code for name, code in BANKS.items() if re.search(rf"(?:בנק|bank)\s+(?:ה)?{name}|^{name}", text, re.I | re.M)}
+        names = {code for name, code in BANKS.items() if re.search(rf"(?:בנק|bank)\s+(?:ה)?{name}", text, re.I)}
         bank = names.pop() if len(names) == 1 else ""
+        if not names and not bank:
+            # the heading is of the bank that wrote it, and may give the name alone: "קבוצת דיסקונט"
+            heading = " ".join(r["text"] for r in rows[:4])
+            named = [code for name, code in BANK_HEADINGS if re.search(rf"(?<![א-ת]){name}(?![א-ת])", heading)]
+            bank = named[0] if len(set(named)) == 1 or "17" in named[:1] else ""
     for key, value in (("bank_name", bank and str(int(bank))), ("bank_branch", branch), ("bank_account", re.sub(r"\D", "", account))):
         if value:
             doc.details[key] = value
 
 
+# National Insurance: what is taxed as an employee's income (codes 194/196), and what is not taxed at all
+BTL_TAXED = r"אבטלה|(?:דמי|תשלומי|קצבת)\s+(?:ה)?(?:לידה|פגיעה)|שמירת\s+(?:ה)?הי?ריון|מילואים"
+BTL_EXEMPT = r"מענק\s+(?:ה)?לידה|קצב(?:ה|ת)\s+(?:ה)?(?:ילדים|זקנה|שאי?רים|נכות|ניידות|סיעוד)|הבטחת\s+הכנסה"
+BTL_GROSS = r"ברוטו|(?:סכום|תשלום|הכנסה)\s+(?:ה)?חייבת?\s+במס"
+BTL_TAX = r"(?<![א-ת])(?:ה)?מס\s+(?:ה)?הכנסה|(?<![א-ת])(?:ה)?מס\s+ש(?:נוכה|נוכו)|ניכוי\s+(?:ה)?מס(?![א-ת])"
+_AMOUNT = r"(?<![\d/.,-])(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?(?![\d/,-])"
+
+
+def _amounts(text) -> list:
+    """Sums of money in a text; a bare year is not one."""
+    return [float(a.replace(",", "") + b) for a, b in re.findall(_AMOUNT, text) if b or not re.fullmatch(r"(?:19|20)\d\d", a)]
+
+
+def _btl_columns(rows):
+    """(gross, tax) from the total row of the payments table, or from its only row.
+
+    The column titles are printed on several lines, and an amount belongs to the title closest to it.
+    An empty tax column means that no tax was withheld. None: no such table; (None, None): it is not clear.
+    """
+    def middle(w):
+        return (w["bbox"][0] + w["bbox"][2]) / 2
+    start = next((n for n, r in enumerate(rows) if any(w["text"] == "ברוטו" for w in r["words"]) and not _amounts(r["text"])), None)
+    if start is None:
+        return None
+    head = [n for n in range(max(0, start - 3), min(len(rows), start + 4)) if not _amounts(rows[n]["text"])]
+    tax_line = next((n for n in head if any(re.fullmatch(r"(?:ה)?מס", w["text"]) for w in rows[n]["words"])), None)
+    titles = [w for n in head if n >= min(start, tax_line if tax_line is not None else start) for w in rows[n]["words"]]
+    lines = [r for r in rows[start + 1:] if _amounts(r["text"])]
+    total = [r for r in lines if re.match(r"\W*סה[\"״']*כ", r["text"])]
+    lines = total or [r for r in lines if len(_amounts(r["text"])) > 1]
+    if len(lines) != 1:
+        return None, None
+    found = {"gross": [], "tax": []}
+    for w in lines[0]["words"]:
+        if _amounts(w["text"]):
+            title = min(titles, key=lambda t: abs(middle(t) - middle(w)))
+            kind = ("gross" if title["text"] == "ברוטו" else
+                    "tax" if re.fullmatch(r"(?:ה)?מס", title["text"]) or title["text"] == "הכנסה" else "")
+            if kind:
+                found[kind].append(_amounts(w["text"])[0])
+    if len(found["gross"]) != 1 or len(found["tax"]) > 1:
+        return None, None
+    return found["gross"][0], (found["tax"] or [None if tax_line is None else 0])[0]
+
+
+def _read_btl(rows, text, doc):
+    year = re.search(r"שנ(?:ת|ה)(?:\s+(?:ה)?מס)?\s*:?\s*(20\d\d)(?!\d)", text)
+    if year:
+        doc.details["btl_year"] = year.group(1)
+    if re.search(BTL_EXEMPT, text):
+        doc.warnings.append("במסמך מופיע גם תשלום שאינו חייב במס, כמו מענק לידה או קצבת ילדים. רושמים רק את דמי האבטלה, דמי הלידה, המילואים או הפגיעה בעבודה.")
+        return
+    if not re.search(BTL_TAXED, text):
+        return
+    if re.search(r"עצמאי", text):
+        doc.warnings.append("במסמך מופיעה המילה עצמאי. תשלום בגין הכנסה כעצמאי רושמים בשורה השנייה, ולא בשורה של שכיר.")
+        return
+
+    def after(label):
+        for row in rows:
+            m = re.search(rf"(?:{label})[^\d\n]{{0,25}}?(?=\d)", row["text"])
+            if m and _amounts(row["text"][m.end():]):
+                return _amounts(row["text"][m.end():])[0]
+        return None
+    gross, tax = _btl_columns(rows) or (after(BTL_GROSS), after(BTL_TAX))
+    if not gross or (tax or 0) >= gross:
+        return
+    doc.details["btl_income"] = str(round(gross))
+    if tax is None:
+        doc.warnings.append("המס שביטוח לאומי ניכה לא נקרא מהמסמך. אם נוכה מס, רושמים אותו בקוד 040.")
+    else:
+        doc.details["btl_tax"] = str(round(tax))
+
+
 READERS = {
+    "btl": _read_btl,
     "form_1312a": _read_1312a, "discharge": _read_discharge, "studies": _read_studies, "activity": _read_activity,
     "bank_proof": _read_bank,
     "immigrant": _read_date("aliyah_date", r"תאריך\s+(?:ה)?(?:עליי?ה|כניסה|קבלת\s+(?:ה)?מעמד)|(?:מועד|יום)\s+(?:ה)?עליי?ה|עלת?ה\s+(?:ארצה|לישראל)"),
@@ -264,9 +346,9 @@ def parse_support(pages, source_file, kind) -> SupportDocument:
         doc.id_hints = GenericForm106Parser.extract_id_hints(pages, tax_file)
     reader = READERS.get(kind)
     if reader:
-        first = pages[:1]                 # the next pages are explanations or copies
+        first = pages[:3] if kind == "btl" else pages[:1]      # a long list of payments ends on the next page; elsewhere these are explanations or copies
         reader([r for p in first for r in _rows(p)], "\n".join(p.get("full_text") or "" for p in first), doc)
-        if doc.details:
+        if set(doc.details) - {"btl_year"}:
             doc.warnings.insert(0, "הפרטים נקראו מהמסמך. כדאי להשוות אותם אליו.")
         else:
             doc.warnings.insert(0, "המסמך זוהה, אבל הפרטים לא נקראו ממנו. צריך למלא אותם ידנית.")

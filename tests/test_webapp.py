@@ -129,7 +129,7 @@ def test_browser_never_keeps_an_old_page():
     page = client.get("/")
     assert page.headers["cache-control"] == "no-cache"
     scripts = re.findall(r'src="(/static/[\w.]+\?v=\d+)"', page.text)
-    assert len(scripts) == 2
+    assert len(scripts) == 3
     for url in scripts:
         r = client.get(url)
         assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
@@ -139,3 +139,15 @@ def test_browser_never_keeps_an_old_page():
 def test_saved_work_never_includes_passwords():
     source = client.get("/static/storage.js").text
     assert "({ file, password, ...d }) => d" in source and "fetch(" not in source
+
+
+def test_every_explanation_has_a_place_on_the_page():
+    import re
+    from pathlib import Path
+    from form135_builder.checkboxes import ITEMS
+    from form135_builder.credit_fields import CHILD_ROWS, LOCALITY_ROWS, ROWS
+    static = Path(__file__).resolve().parents[1] / "webapp" / "static"
+    keys = set(re.findall(r"^  (\w+): \[", (static / "help.js").read_text(encoding="utf-8"), re.M))
+    slots = set(re.findall(r'data-help="(\w+)"', (static / "index.html").read_text(encoding="utf-8")))
+    drawn = {"scope", *ITEMS, *(f"row_{r['code']}" for r in CHILD_ROWS), *(r["keys"][0] for r in ROWS + LOCALITY_ROWS)}
+    assert slots <= keys <= slots | drawn and len(keys) == 18

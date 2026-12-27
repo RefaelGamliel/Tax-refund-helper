@@ -37,6 +37,7 @@ EXTRA_VOCAB = """
 תושבות תושב/ת מזכה מועצה אזורית מקומית עיריה 1312 1312א שחרור השחרור תעודת גיוס הגיוס שירות השירות סדיר לאומי צה"ל צבא הגנה לישראל
 תואר ראשון שני שלישי אקדמי מקצוע לימודים הלימודים סיום סיים סיימה זכאות זכאי זכאית לתואר 119 תוספת פעילות רמה א
 עולה עלייה העלייה חוזר חזרה החזרה 127 116א 116ד 161 867 857 837
+הפועלים פועלים דיסקונט טפחות הבינלאומי בינלאומי מרכנתיל יהב מסד פאגי פאג"י מוניציפל פפר זירו בנקאות טלפונית דיגיטלית סניפי הסניפים לקוחות שירות מוקד
 עמוד מתוך תאריך הפקה הופק ע"י חילן מלם תים מיכפל סינאל שקלים ש"ח ₪ קוד שדה בטופס 135 1301
 """.split()
 
@@ -70,6 +71,8 @@ def mask(token):
     if re.fullmatch(r"\(\d{3}/\d{3}\)", t):   # a printed code pair, even one we don't know
         return t
     if re.fullmatch(r"20[0-3]\d", t):
+        return t
+    if re.fullmatch(r"\*\d{4}|\d{4}\*", t):   # the public service number of a bank or an office
         return t
     core = t.strip(":;,.()\"'")
     if core in {"106", "135", "1301", "46", "47", "45א"}:
@@ -173,6 +176,8 @@ def report(path, password=None, forced_type=None):
     if doc.doc_type in dc.SUPPORT and doc.parsed is not None:   # which details were found, never their values
         s = doc.parsed
         p(f"supporting document: details {sorted(s.details)}  id found: {bool(s.employee_id)}  possible ids: {len(s.id_hints)}")
+        if "btl_income" in s.details:
+            p(f"  tax withheld: {'not read' if 'btl_tax' not in s.details else 'none' if s.details['btl_tax'] == '0' else 'found'}")
         for w in s.warnings:
             p(f"  warning: {w}")
 

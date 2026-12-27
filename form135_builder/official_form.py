@@ -14,6 +14,7 @@ import re
 from functools import lru_cache
 
 from .credit_fields import form_values
+from .signature import for_print
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "templates")
 BOLD_FONTS = [r"C:\Windows\Fonts\arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -247,6 +248,7 @@ def render_official(data, template_year=None) -> bytes:
         for who, png in data.signatures.items():
             if png and who in ("filer", "spouse") and (who == "filer" or married):
                 x0, top, x1, bottom = sign[who]
+                png = for_print(png, x1 - x0, bottom - top)
                 c.drawImage(ImageReader(io.BytesIO(png)), x0, y_of(sign["page"], bottom), x1 - x0, bottom - top,
                             mask="auto", preserveAspectRatio=True, anchor="c")
 

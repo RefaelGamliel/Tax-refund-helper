@@ -108,6 +108,7 @@ def test_diagnose_hides_personal_data(tmp_path):
     for secret in ("185,432", "21,560", "912345678", "000000018", "הדוגמה"):
         assert secret not in text
     assert mask("12,345.00") == "##,###.##"
+    assert mask("*6111") == "*6111" and mask("*61112") == "*#####" and mask("0501234567") == "##########"
 
 
 def test_diagnose_hides_amounts_in_warnings(tmp_path):

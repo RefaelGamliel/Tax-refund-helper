@@ -22,6 +22,7 @@
   <button type="button" class="btn" id="prevStep">חזרה</button>
   <nav class="stepper" id="stepper" aria-label="שלבים"></nav>
   <button type="button" class="btn primary" id="nextStep">המשך</button>
+  <nav class="sections" id="sections" aria-label="סעיפים בדף הזה"></nav>
 </div>
 <div class="save-bar small muted">
   <span>הנתונים נשמרים לבד בדפדפן הזה, במחשב הזה בלבד. <span id="saveNote" role="status"></span></span>
@@ -30,7 +31,7 @@
 
 <main>
   <div class="couple-bar" id="coupleBar" hidden>
-    <div><span id="coupleNames"></span><div class="small" id="swapNote" role="status"></div></div>
+    <div><span id="coupleNames"></span><div class="small" id="swapNote" role="status"></div><div data-help="registered"></div></div>
     <button type="button" class="btn" id="swapSpouses">⇄ החלפה ביניכם</button>
   </div>
 
@@ -39,6 +40,7 @@
     <div class="card">
       <h2>העלאת מסמכים</h2>
       <p class="muted">טופסי 106 מכל המעסיקים, קבלות על תרומות, ספח תעודת זהות, ואישורים שמצרפים לטופס, כמו אישור על חשבון הבנק, 1312א, תעודת שחרור או טופס 119. אפשר גם להעלות אותם אחר כך, בשלב המתאים. אפשר להעלות כמה קבצים יחד, בפורמט PDF או תמונה. מהספח ימולאו הפרטים האישיים, פרטי בן/בת הזוג והילדים, ואפשר לתקן הכול.</p>
+      <div data-help="form_106"></div>
       <label class="dropzone" id="dropzone">
         <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png" hidden>
         <span class="dz-icon">⬆</span>
@@ -63,15 +65,22 @@
       <div class="alert warn" id="yearWarning" hidden></div>
       <div class="alert info" id="otherYears" hidden></div>
       <p class="muted">הסכומים נשלפו מטופסי 106. אפשר לתקן כל ערך — מתחת לכל שדה מופיע מה נמצא בטופס.</p>
+      <div data-help="codes"></div>
+      <div class="extra-strip"><span><b>קיבלתם גם הכנסות שלא ממעסיק?</b> דמי אבטלה, דמי לידה, מילואים, קצבאות, ריבית או שכר דירה נרשמים בהמשך הדף, תחת "סכומים נוספים". <span id="extraNow"></span></span>
+        <button type="button" class="btn" id="toAmounts">מעבר לסכומים נוספים ↓</button></div>
       <div id="employers"></div>
       <button class="btn ghost" id="addEmployer">+ הוספת מעסיק ידנית</button>
     </div>
-    <div class="card">
+    <div class="card" id="amountsCard">
       <h2>סכומים נוספים</h2>
       <p class="muted">רק אם יש כאלה. סכומים שכבר נכללו בטופסי 106 למעלה לא רושמים שוב. הסכומים ייכתבו בטופס וייכללו בחישוב של הסימולטור הרשמי.</p>
+      <div data-help="amounts"></div>
+      <div class="drop-area" data-area="amounts" data-text="העלאת אישורים: ביטוח לאומי (דמי אבטלה, לידה או מילואים), 867, 857, 161, קופות גמל וביטוח"></div>
       <div id="amounts"></div>
     </div>
+    <h3>סיכום ההכנסות לשנה</h3>
     <div class="totals" id="incomeTotals"></div>
+    <div class="small muted" id="incomeNotes"></div>
   </section>
 
   <!-- 3. donations -->
@@ -79,6 +88,8 @@
     <div class="card">
       <h2>תרומות (סעיף 46)</h2>
       <p class="muted">תרומה למוסד מוכר מזכה ב-35% מסכומה. הקבלות שהועלו מופיעות כאן, ואפשר להוסיף קבלות ידנית. קבלה על שם שניכם נרשמת אצל בן הזוג הרשום, ואפשר להעביר אותה לבן/בת הזוג. קבלה על שם אחד מכם נשארת אצלו.</p>
+      <div data-help="via_employer"></div>
+      <div data-help="section_46"></div>
       <div class="drop-area" data-area="donation_receipt" data-text="העלאת קבלות על תרומות"></div>
       <table class="table" id="donationTable">
         <thead><tr><th>לכלול</th><th style="min-width:150px">קובץ / מוסד</th><th>מספר מוסד</th><th>תאריך</th><th>סכום (₪)</th><th>על שם מי</th><th></th></tr></thead>
@@ -94,6 +105,7 @@
   <section class="step" data-step="4" data-title="פרטים אישיים" hidden>
     <div class="card">
       <h2>פרטים אישיים</h2>
+      <div class="drop-area" data-area="personal" data-text="העלאת ספח תעודת זהות או מסמך אישי אחר. הפרטים שייקראו ימולאו כאן, ורק בשדות ריקים"></div>
       <form class="grid" id="personalForm" autocomplete="off" novalidate>
         <label><span>שם פרטי <span class="req">*</span></span><input name="first_name" required placeholder="לדוגמה: ישראל"></label>
         <label><span>שם משפחה <span class="req">*</span></span><input name="last_name" required placeholder="לדוגמה: ישראלי"></label>
@@ -150,8 +162,9 @@
       <div class="row-between"><h2>חשבון בנק לקבלת ההחזר</h2><span class="badge" id="bankBadge"></span></div>
       <p>לחשבון הזה רשות המסים תעביר את ההחזר. הוא צריך להיות על שם מגיש הבקשה (בן הזוג הרשום), וצריך לצרף לטופס אסמכתה, כמו צילום המחאה או אישור מהבנק.</p>
       <div class="drop-area" data-area="bank_proof" data-text="העלאת אישור ניהול חשבון או צילום המחאה. הפרטים ימולאו ממנו"></div>
+      <div data-help="bank"></div>
       <form class="grid" id="bankForm" autocomplete="off">
-        <label><span>מספר הבנק</span><input name="bank_name" inputmode="numeric" dir="ltr" maxlength="2" placeholder="לדוגמה: 12"></label>
+        <label><span>מספר הבנק</span><input name="bank_name" inputmode="numeric" dir="ltr" maxlength="2" placeholder="לדוגמה: 12"><small class="hint">לא יודעים? <a href="https://www.masav.co.il/participants-list/" target="_blank" rel="noopener noreferrer">רשימת מספרי הבנקים באתר מס"ב</a></small></label>
         <label><span>סניף</span><input name="bank_branch" inputmode="numeric" dir="ltr" placeholder="3 ספרות"></label>
         <label><span>מספר חשבון</span><input name="bank_account" inputmode="numeric" dir="ltr" placeholder="מספר החשבון"></label>
       </form>
@@ -167,6 +180,7 @@
       <div class="drop-area" data-area="support" data-text="העלאת אישורים: 1312א, תעודת שחרור, טופס 119 או אישור זכאות לתואר, תוספת פעילות, תעודת עולה ועוד. הפרטים ימולאו מהם"></div>
       <h3>הילדים שלי</h3>
       <p class="muted small">רושמים תאריך לידה ובוחרים איפה כל ילד נספר, והטבלה שמתחת תתמלא לפי הגיל בשנת המס. מספח תעודת זהות התאריכים נקראים לבד, אבל לא כתוב בו מי מחזיק בילד ומי מקבל קצבה, ולכן את זה צריך לבחור.</p>
+      <div data-help="children"></div>
       <div id="childList"></div>
       <button type="button" class="btn ghost" id="addChild">+ הוספת ילד</button>
       <h3>מספר ילדים לפי הגיל שמלא להם בשנת המס</h3>
@@ -212,16 +226,34 @@
       <div id="attachOther"></div>
       <h3>איך מגישים</h3>
       <div id="submitHow"></div>
+      <h3>מה קורה אחרי ההגשה</h3>
+      <ul class="steps-list">
+        <li>אם כל הפרטים והמסמכים נמסרו, רשות המסים שולחת הודעת שומה לכתובת שלכם במרשם האוכלוסין. אפשר להפיק אותה גם מ<a href="https://secapp.taxes.gov.il/srsherutatzmi" target="_blank" rel="noopener noreferrer">האזור האישי באתר רשות המסים</a>.</li>
+        <li>אם נמצא שמגיע החזר, הוא עובר ישירות לחשבון הבנק שרשום בטופס.</li>
+        <li>ביקשו מכם עוד מסמכים? שלחו אותם ושמרו עותק. לשאלות: מוקד רשות המסים, <bdi dir="ltr">*4954</bdi>.</li>
+      </ul>
+    </div>
+    <div class="card" id="cleanupCard" hidden>
+      <h2>סיימתם? מחיקת הנתונים מהמחשב הזה</h2>
+      <p id="cleanupReady" hidden><b>הטופס הופק וירד למחשב.</b></p>
+      <p>המסמכים, הפרטים והחתימות נשארים שמורים בדפדפן הזה עד שמוחקים אותם. כדאי למחוק, במיוחד אם עוד אנשים משתמשים במחשב.</p>
+      <ul class="steps-list">
+        <li>קודם פתחו את ה-PDF שירד ובדקו שהוא תקין. אחרי המחיקה, כל תיקון ידרוש להזין הכול מחדש.</li>
+        <li>המחיקה לא נוגעת בקבצים שבמחשב: הטופס שירד והמסמכים המקוריים נשארים בתיקיות שלהם.</li>
+      </ul>
+      <button type="button" class="btn danger big" id="clearDone">מחיקת כל הנתונים מהדפדפן</button>
     </div>
   </section>
 </main>
 
 <footer>הכלי הוא עזר בלבד ואינו מהווה ייעוץ מס. יש לבדוק את כל הנתונים לפני ההגשה.</footer>
 <dialog class="viewer" id="viewer" aria-labelledby="viewerName">
-  <header><span id="viewerName"></span><a class="btn" id="viewerTab" target="_blank" rel="noopener">פתיחה בכרטיסייה נפרדת</a><button type="button" class="btn" id="viewerClose">סגירה</button></header>
+  <header title="אפשר לגרור את החלון מכאן"><span id="viewerName"></span><button type="button" class="btn" id="viewerDock">הצמדה לצד</button><button type="button" class="btn" id="viewerOut" title="חלון שאפשר להעביר למסך אחר">פתיחה בחלון נפרד</button><button type="button" class="btn" id="viewerClose">סגירה</button></header>
   <div id="viewerBody"></div>
+  <div id="viewerGrip" title="גרירה לשינוי הגודל"></div>
 </dialog>
 <div class="toast" id="toast" hidden></div>
+<script src="/static/help.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/storage.js"></script>
 </body>

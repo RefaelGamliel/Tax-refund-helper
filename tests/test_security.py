@@ -120,11 +120,14 @@ def test_pdf_with_endless_pages_or_a_huge_page(tmp_path):
 def test_page_runs_only_its_own_scripts():
     """The security policy blocks inline scripts, so none may be written; and nothing is loaded from outside."""
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    code = html + "".join((STATIC / f).read_text(encoding="utf-8") for f in ("app.js", "storage.js"))
+    code = html + "".join((STATIC / f).read_text(encoding="utf-8") for f in ("app.js", "help.js", "storage.js"))
     assert not re.search(r"<script(?![^>]*\ssrc=)", html) and not re.search(r"""\son\w+\s*=\s*["']""", html)
     assert not re.search(r"\beval\(|new Function|document\.write|insertAdjacentHTML\([^,]+,\s*\w+\.(name|error)\b", code)
     # official pages, only as links the user may click
-    assert set(re.findall(r"https?://[^\"/]+/[^\"]*", code)) == {"https://www.gov.il/he/service/itc135", "https://go.gov.il/InfoCenter"}
+    assert set(re.findall(r"https?://[^\"/]+/[^\"]*", code)) == {"https://www.gov.il/he/service/itc135", "https://go.gov.il/InfoCenter",
+                                                             "https://secapp.taxes.gov.il/srsherutatzmi",
+                                                             "https://www.masav.co.il/participants-list/",
+                                                             "https://www.boi.org.il/roles/supervisionregulation/payment-systems-oversight/psaccess/code/"}
 
 
 def test_no_personal_files_in_the_repository():

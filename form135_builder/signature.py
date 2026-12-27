@@ -58,6 +58,56 @@ def clean_signature(content: bytes) -> bytes:
     return buffer.getvalue()
 
 
+PRINT_DPI = 900
+STROKE_PT = 0.65        # clear at normal size, and loops stay open
+INK_LIGHTNESS = 50      # of 255. Pale ink keeps its hue, but is darkened to this
+
+
+def for_print(png: bytes, width: float, height: float) -> bytes:
+    """A cleaned signature, redrawn for a small box (in points): shrinking alone leaves hairlines that look faint."""
+    from PIL import Image, ImageChops, ImageFilter, ImageStat
+    image = Image.open(io.BytesIO(png), formats=("PNG",)).convert("RGBA")
+    alpha = image.getchannel("A")
+    solid = alpha.point(lambda v: 255 if v > 128 else 0)
+    if not solid.getbbox():
+        return png
+    r, g, b = ImageStat.Stat(image.convert("RGB"), solid).median
+    k = min(1, INK_LIGHTNESS / max(1, 0.3 * r + 0.59 * g + 0.11 * b))
+    ink = tuple(round(v * k) for v in (r, g, b))
+
+    px = PRINT_DPI / 72
+    room = STROKE_PT * px / 2                         # the strokes grow outwards
+    scale = min((width * px - 2 * room) / image.width, (height * px - 2 * room) / image.height)
+    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    margin = round(room) + 1
+    page = Image.new("L", (size[0] + 2 * margin, size[1] + 2 * margin), 0)
+    page.paste(alpha.resize(size, Image.LANCZOS), (margin, margin))
+
+    # stroke width = 2 * area / outline
+    shape = page.point(lambda v: 255 if v > 90 else 0)
+    area = shape.histogram()[255]
+    outline = ImageChops.subtract(shape, shape.filter(ImageFilter.MinFilter(3))).histogram()[255]
+    grow = round((STROKE_PT * px - 2 * area / max(outline, 1)) / 2)
+    for i in range(max(0, grow)):                     # a cross and a square in turn: close to a round pen
+        shape = _grow(shape, square=i % 2 == 1)
+    smooth = shape.filter(ImageFilter.GaussianBlur(1.5)).point(lambda v: min(255, max(0, (v - 64) * 2)))
+    out = Image.new("RGBA", page.size, ink + (0,))
+    out.putalpha(smooth)
+    buffer = io.BytesIO()
+    out.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _grow(shape, square):
+    from PIL import ImageChops, ImageFilter
+    if square:
+        return shape.filter(ImageFilter.MaxFilter(3))
+    out = shape
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        out = ImageChops.lighter(out, ImageChops.offset(shape, dx, dy))
+    return out
+
+
 def _percentile(image, share) -> int:
     counts, seen = image.histogram(), 0
     total = sum(counts)

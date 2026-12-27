@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
-from form135_builder.signature import SignatureError, clean_signature, data_url, decode_png
+from form135_builder.signature import SignatureError, clean_signature, data_url, decode_png, for_print
 from webapp.server import app
 
 client = TestClient(app, base_url="http://127.0.0.1")
@@ -77,6 +77,26 @@ def test_date_and_signatures_are_on_the_form(year):
     spots, date = placed(signed(year))
     assert spots == [373, 450] or spots == [373, 451]
     assert date == ["27/12/2026"]
+
+
+@pytest.mark.parametrize("ink", [(90, 110, 200), (110, 110, 110), (10, 10, 10)])
+def test_signature_is_dark_and_thick_enough_on_the_form(ink):
+    import pypdfium2 as pdfium
+    from form135_builder.signature import PRINT_DPI, STROKE_PT
+    cleaned = clean_signature(draw(ink=ink))
+    image = Image.open(io.BytesIO(for_print(cleaned, 70, 16)))
+    px = PRINT_DPI / 72
+    assert image.width <= 70 * px + 4 and image.height <= 16 * px + 4
+    r, g, b, _ = max(image.getcolors(1 << 20), key=lambda c: c[0] * (c[1][3] == 255))[1]
+    assert 0.3 * r + 0.59 * g + 0.11 * b <= 52 and (ink[2] < 200 or b > r)      # dark, and blue stays blue
+    row = image.getchannel("A").crop((0, image.height // 2, image.width, image.height // 2 + 1)).tobytes()
+    runs = [len(x) for x in bytes(255 if v > 128 else 0 for v in row).split(b"\0") if x]
+    assert sorted(runs)[len(runs) // 2] >= 0.8 * STROKE_PT * px
+
+    body = {**BODY, "personal": {"marital_status": "רווק/ה"}, "signatures": {"filer": data_url(cleaned)}}
+    page = pdfium.PdfDocument(client.post("/api/form135", json=body).content)[1]
+    seen = page.render(scale=1.5).to_pil().convert("L").crop((620, 953, 735, 975))      # as on a screen
+    assert sum(seen.histogram()[:110]) > 60
 
 
 def test_single_person_has_no_spouse_signature():
