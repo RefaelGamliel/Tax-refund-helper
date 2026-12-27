@@ -76,19 +76,39 @@ $("#reportSave").onclick = () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   $("#reportStatus").textContent = "הקובץ נשמר בתיקיית ההורדות.";
 };
+async function sendMessage(text, note, replyTo) {
+  try {
+    const res = await fetch("/api/report/send", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, note, reply_to: replyTo }) });
+    return res.ok && (await res.json()).ok;
+  } catch { return false; }
+}
+
 $("#reportSend").onclick = async () => {
   const [button, status, doc] = [$("#reportSend"), $("#reportStatus"), report.doc];
   button.disabled = true;
   status.innerHTML = '<span class="spinner"></span> שולח...';
-  let ok = false;
-  try {
-    const res = await fetch("/api/report/send", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: $("#reportText").textContent, note: $("#reportNote").value, reply_to: $("#reportReply").value }) });
-    ok = res.ok && (await res.json()).ok;
-  } catch { /* told below */ }
+  const ok = await sendMessage($("#reportText").textContent, $("#reportNote").value, $("#reportReply").value);
   if (report.doc !== doc) return;
   button.disabled = ok;                     // the same report is not sent twice
   status.textContent = ok ? "הדיווח נשלח. תודה!" : "השליחה לא הצליחה. בדקו את החיבור לאינטרנט ונסו שוב, או שמרו את הדיווח כקובץ.";
 };
 $("#reportClose").onclick = () => $("#report").close();
 $("#report").onclose = () => Object.assign(report, { doc: null, parts: [] });
+
+// ---------- a general message, on the last page ----------
+$("#contactText").oninput = () => {
+  $("#contactSend").disabled = !$("#contactText").value.trim();
+  $("#contactStatus").textContent = "";
+};
+$("#contactSend").onclick = async () => {
+  const [button, status, text, reply] = [$("#contactSend"), $("#contactStatus"), $("#contactText"), $("#contactReply")];
+  if (!reply.reportValidity()) return;
+  button.disabled = text.disabled = true;           // what is being sent stays as it is until the answer
+  status.innerHTML = '<span class="spinner"></span> שולח...';
+  const ok = await sendMessage(`general message, version ${state.meta.version}`, text.value, reply.value);
+  text.disabled = false;
+  if (ok) text.value = reply.value = "";
+  button.disabled = ok;
+  status.textContent = ok ? "הפנייה נשלחה. תודה!" : "השליחה לא הצליחה. בדקו את החיבור לאינטרנט ונסו שוב.";
+};

@@ -199,7 +199,7 @@ input[dir="ltr"] { text-align: right; }
 .help > div { margin: 6px 0 0; padding: 10px 14px; background: var(--primary-soft); border-radius: 10px; max-width: 68ch; }
 .help p { margin: 0 0 .5em; }
 .help p:last-child { margin: 0; }
-.check-item[hidden] { display: none; }
+.check-item[hidden], fieldset[hidden], label[hidden] { display: none; }
 .check-item { clear: both; }
 .check-item .help { margin: 0 28px 8px; }
 
@@ -327,7 +327,7 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 
 .report .report-part input { width: auto; flex: none; margin-top: 5px; }
 .report pre { max-height: 260px; overflow: auto; background: #f6f7f9; border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: .8rem; text-align: left; }
 .report-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
-.report textarea { width: 100%; font: inherit; padding: 9px 12px; border: 1px solid #d0d5dd; border-radius: 9px; resize: vertical; }
+.report textarea, #contactText { width: 100%; font: inherit; padding: 9px 12px; border: 1px solid #d0d5dd; border-radius: 9px; resize: vertical; }
 .report-reply { margin-top: 8px; }
 
 /* date fields: a plain field, and the native one behind the calendar button */

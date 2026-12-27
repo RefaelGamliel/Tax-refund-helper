@@ -63,6 +63,7 @@
           <select id="yearSelect"></select>
         </label>
       </div>
+      <div class="alert" id="deadline" role="status" hidden></div>
       <div class="alert warn" id="windowWarning" hidden></div>
       <div class="alert warn" id="yearWarning" hidden></div>
       <div class="alert info" id="otherYears" hidden></div>
@@ -234,6 +235,15 @@
         <li>אם נמצא שמגיע החזר, הוא עובר ישירות לחשבון הבנק שרשום בטופס.</li>
         <li>ביקשו מכם עוד מסמכים? שלחו אותם ושמרו עותק. לשאלות: מוקד רשות המסים, <bdi dir="ltr">*4954</bdi>.</li>
       </ul>
+    </div>
+    <div class="card" id="contactCard">
+      <h2>שאלה, הצעה או הערה על הכלי?</h2>
+      <p class="muted">כתבו כאן, והפנייה תישלח בלחיצה, בלי חשבון ובלי התחברות. אל תכתבו שמות, מספרי זהות, סכומים או פרטי בנק. לשאלות על ההחזר עצמו פונים למוקד רשות המסים, <bdi dir="ltr">*4954</bdi>.</p>
+      <textarea id="contactText" rows="4" maxlength="3000" aria-label="תוכן הפנייה" placeholder="לדוגמה: היה לי קשה להבין איפה רושמים דמי אבטלה"></textarea>
+      <label class="report-reply"><span>מייל לתשובה, רק אם תרצו שנחזור אליכם. בלי זה הפנייה אנונימית</span><input id="contactReply" type="email" dir="ltr" maxlength="200" placeholder="name@example.com"></label>
+      <div class="report-actions"><button type="button" class="btn primary" id="contactSend" disabled>שליחת הפנייה</button></div>
+      <p id="contactStatus" role="status"></p>
+      <p class="small muted">נשלחים רק מה שכתבתם כאן, מספר הגרסה של הכלי, והמייל אם רשמתם אותו. שום דבר מהמסמכים או מהטופס לא מצורף. מספרים ארוכים מוסתרים לפני השליחה. הפנייה עוברת דרך Google Forms: מי שקורא אותה לא רואה מי שלח, אבל Google, כמו כל אתר, רואה את כתובת ה-IP שלכם.</p>
     </div>
     <div class="card" id="cleanupCard" hidden>
       <h2>סיימתם? מחיקת הנתונים מהמחשב הזה</h2>

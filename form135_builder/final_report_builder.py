@@ -50,7 +50,7 @@ def build_form135_data(tax_year, personal, employers, donation_summary=None, che
     data = Form135Data(tax_year=tax_year,
                        personal=asdict(personal) if hasattr(personal, "__dataclass_fields__") else dict(personal))
     married = data.personal.get("marital_status") == "נשוי/אה"
-    data.checks = applicable_checks(checks, married)
+    data.checks = applicable_checks(checks, married, tax_year)
     data.credits = applicable_credits(credits, married, data.checks, tax_year)
     for emp in employers:
         if emp.tax_year not in (None, tax_year):

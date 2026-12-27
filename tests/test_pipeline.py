@@ -91,14 +91,13 @@ def test_end_to_end_pdf(form106, receipt):
     assert data.codes["042"] == Decimal(21560)
     assert data.codes["037"] == Decimal(600) + Decimal("1800.00")
     pdf, mode = render_form135(data)
-    assert mode == "official_adapted" and pdf.startswith(b"%PDF")   # 2019 template, year replaced
+    assert mode == "official" and pdf.startswith(b"%PDF")
     import io
     import pdfplumber
     with pdfplumber.open(io.BytesIO(pdf)) as doc:
         assert len(doc.pages) == 2
         p1 = doc.pages[0].extract_text()
         p2 = doc.pages[1].extract_text()
-    # The original "2019" stays in the text layer underneath a cover patch (visually hidden)
     assert "185,432" in p1 and "2024" in p1
     assert "21,560" in p2 and "2,400" in p2
 
@@ -113,17 +112,24 @@ def test_summary_when_no_template(monkeypatch):
 
 def test_earlier_years_and_window():
     import datetime
-    from form135_builder.tax_years import supported_years, within_refund_window
+    from form135_builder.tax_years import last_day_to_file, supported_years, within_refund_window
     assert 2019 in supported_years() and 2017 in supported_years()
     today = datetime.date(2026, 12, 3)
     assert not within_refund_window(2019, today)
     assert within_refund_window(2020, today) and within_refund_window(2025, today)
     assert not within_refund_window(2026, today)
+    assert last_day_to_file(2020) == "2026-12-31"
 
 
-def test_2019_uses_exact_template(form106):
+def test_every_fileable_year_has_its_own_form():
+    from form135_builder.official_form import available_templates
+    from form135_builder.tax_years import supported_years, within_refund_window
+    assert {y for y in supported_years() if within_refund_window(y)} <= set(available_templates())
+
+
+@pytest.mark.parametrize("year, expected", [(2019, "official"), (2025, "official"), (2018, "official_adapted")])
+def test_a_year_without_a_form_uses_the_closest(form106, year, expected):
     emp = process_file(form106).parsed
-    emp.tax_year = 2019
-    data = build_form135_data(2019, PersonalDetails(), [emp])
-    pdf, mode = render_form135(data)
-    assert mode == "official"
+    emp.tax_year = year
+    pdf, mode = render_form135(build_form135_data(year, PersonalDetails(), [emp]))
+    assert mode == expected

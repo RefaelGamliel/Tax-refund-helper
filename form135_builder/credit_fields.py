@@ -13,7 +13,8 @@ import os
 CHILD_AGES = [{"key": "born", "he": "נולדו בשנת המס"}, {"key": "1_2", "he": "1-2"}, {"key": "3", "he": "3"},
               {"key": "4_5", "he": "4-5"}, {"key": "6_12", "he": "6-12"}, {"key": "13_17", "he": "13-17"},
               {"key": "18", "he": "18"}]
-FORM_COLUMNS = {"born": ["born"], "1_5": ["1_2", "3", "4_5"], "6_17": ["6_12", "13_17"], "18": ["18"]}
+# Every column of any year's form; the layout says which ones a form has ("children_columns")
+FORM_COLUMNS = {**{age["key"]: [age["key"]] for age in CHILD_AGES}, "1_5": ["1_2", "3", "4_5"], "6_17": ["6_12", "13_17"]}
 
 # who: None = everyone, "married" / "single" = only then
 CHILD_ROWS = [
@@ -37,7 +38,7 @@ ROWS = [
      "hint": "למי שיש תעודת עולה"},
     {"he": "תושב חוזר \"מוטב\": תאריך החזרה", "type": "date", "keys": ["return_date", "spouse_return_date"],
      "codes": ["295", "296"], "hint": "למי שיש תעודת תושב חוזר"},
-    {"he": "ילדים נטולי יכולת: מספר הילדים", "type": "number", "min": 1, "max": 20, "keys": ["code_023", "code_131"],
+    {"he": "ילדים עם מוגבלות (נטולי יכולת): מספר הילדים", "type": "number", "min": 1, "max": 20, "keys": ["code_023", "code_131"],
      "codes": ["023", "131"], "hint": "נדרשת תעודה רפואית (טופס 127)"},
     {"he": "שחרור משירות סדיר: חודש", "type": "number", "min": 1, "max": 12,
      "keys": ["discharge_month", "spouse_discharge_month"], "codes": ["224", "324"],
@@ -158,12 +159,12 @@ def sum_ages(credits, code, ages) -> int:
     return sum(int(credits.get(f"children_{code}_{age}", 0)) for age in ages)
 
 
-def form_values(credits) -> dict:
-    """The details as Form 135 prints them: children summed into its four columns."""
+def form_values(credits, columns) -> dict:
+    """The details as Form 135 prints them: children summed into the columns of that year's form."""
     out = {k: v for k, v in credits.items() if not k.startswith("children_") and not SPECS[k].get("simulator_only")}
     for row in CHILD_ROWS:
-        for column, ages in FORM_COLUMNS.items():
-            total = sum_ages(credits, row["code"], ages)
+        for column in columns:
+            total = sum_ages(credits, row["code"], FORM_COLUMNS[column])
             if total:
                 out[f"children_{row['code']}_{column}"] = str(total)
     return out

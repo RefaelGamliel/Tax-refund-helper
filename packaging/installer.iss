@@ -2,7 +2,7 @@
 #define App "Tofes135"
 #define AppName "כלי עזר להכנת טופס 135"
 #ifndef Version
-  #define Version "0.1.3"
+  #define Version "0.1.4"
 #endif
 
 [Setup]

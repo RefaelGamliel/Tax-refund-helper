@@ -4,7 +4,7 @@ import pdfplumber
 import pytest
 from fastapi.testclient import TestClient
 
-from form135_builder.credit_fields import CHILD_ROWS, FORM_COLUMNS, SPECS, applicable_credits, form_values
+from form135_builder.credit_fields import CHILD_AGES, CHILD_ROWS, FORM_COLUMNS, SPECS, applicable_credits, form_values
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.models import PersonalDetails
 from form135_builder.official_form import available_templates, load_layout
@@ -22,14 +22,28 @@ def _chars(credits, status, checks=(), year=2019):
 
 @pytest.mark.parametrize("year", available_templates())
 def test_every_field_has_a_position(year):
-    children = {f"children_{r['code']}_{c}" for r in CHILD_ROWS for c in FORM_COLUMNS}
+    children = {f"children_{r['code']}_{c}" for r in CHILD_ROWS for c in load_layout(year)["children_columns"]}
     others = {k for k, s in SPECS.items() if not k.startswith("children_") and not s.get("simulator_only")}
     assert set(load_layout(year)["credit_fields"]) == children | others
 
 
 def test_children_are_summed_into_the_form_columns():
     credits = {"children_260_1_2": "1", "children_260_4_5": "2", "children_260_13_17": "1", "code_023": "1"}
-    assert form_values(credits) == {"children_260_1_5": "3", "children_260_6_17": "1", "code_023": "1"}
+    assert form_values(credits, ["born", "1_5", "6_17", "18"]) == {"children_260_1_5": "3", "children_260_6_17": "1", "code_023": "1"}
+
+
+@pytest.mark.parametrize("year", available_templates())
+def test_each_age_is_counted_once_and_under_its_heading(year):
+    columns = load_layout(year)["children_columns"]
+    assert sorted(a for c in columns for a in FORM_COLUMNS[c]) == sorted(a["key"] for a in CHILD_AGES)
+    with pdfplumber.open(f"form135_builder/templates/form135_{year}.pdf") as doc:
+        chars = [c for c in doc.pages[1].chars if 70 < c["top"] < 81 and c["x1"] < 191]
+    spots = load_layout(year)["credit_fields"]
+    centres = {c: spots[f"children_260_{c}"]["x"] for c in columns}
+    for column, x in centres.items():
+        nearest = [c for c in chars if min(centres, key=lambda k: abs(centres[k] - (c["x0"] + c["x1"]) / 2)) == column]
+        printed = "".join(c["text"] for c in sorted(nearest, key=lambda c: c["x0"]) if c["text"].isdigit())
+        assert sorted(printed) == sorted(column.replace("_", "").replace("born", "")), column
 
 
 @pytest.mark.parametrize("year", available_templates())
@@ -46,7 +60,7 @@ def test_values_are_printed_at_their_positions(year):
                        if p == page and abs(cx - x) <= reach and -1 < bottom - y < 4)
         return "".join(t for _, t in found)
 
-    for key, value in form_values(values).items():
+    for key, value in form_values(values, load_layout(year)["children_columns"]).items():
         s = spots[key]
         if "cells" in s:
             got = "".join(digits(s["page"], x, s["y"], 3) for x in s["cells"])

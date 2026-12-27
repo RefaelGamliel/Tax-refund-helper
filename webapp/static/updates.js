@@ -11,7 +11,7 @@ async function checkUpdate(again) {
   bar.hidden = !r.newer;
   if (!r.newer) return;
   bar.innerHTML = `<span id="updateText">יש גרסה חדשה של הכלי: <bdi>${esc(r.latest)}</bdi>. הנתונים שהזנתם יישמרו.</span>
-    <a href="https://github.com/RefaelGamliel/Tax-refund-helper/releases/latest" target="_blank" rel="noopener noreferrer">מה חדש?</a>
+    <a href="https://github.com/RefaelGamliel/Tax-refund-helper/releases/latest" target="_blank" rel="noopener noreferrer">לדף ההורדה</a>
     ${r.can_install ? '<button type="button" class="btn primary" id="updateNow">עדכון עכשיו</button>' : ""}
     <button type="button" class="btn" id="updateLater">לא עכשיו</button>`;
   $("#updateLater").onclick = () => { bar.hidden = true; };

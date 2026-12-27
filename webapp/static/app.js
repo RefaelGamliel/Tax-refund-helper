@@ -101,7 +101,7 @@ function go(n) {
   renderDocs();
   if (state.step === 2) renderIncome();
   if (state.step === 3) renderDonations();
-  if (state.step === 4) { renderChildren(); renderCredits(); renderBank(); }
+  if (state.step === 4) { renderChildren(); syncChecks(); renderBank(); }
   if (state.step === 5) renderSummary();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -384,7 +384,7 @@ async function sendDoc(doc, opts = {}) {
 // The open step again, after a document that was uploaded in it has been read
 function refreshStep() {
   const focused = document.activeElement?.name || document.activeElement?.dataset?.for;
-  ({ 2: renderIncome, 3: renderDonations, 4: () => { renderChildren(); renderCredits(); renderBank(); }, 5: renderSummary })[state.step]?.();
+  ({ 2: renderIncome, 3: renderDonations, 4: () => { renderChildren(); syncChecks(); renderBank(); }, 5: renderSummary })[state.step]?.();
   if (focused && !document.activeElement?.name) $(`#personalForm [name="${focused}"], .credits [name="${focused}"]`)?.focus();
 }
 
@@ -943,10 +943,31 @@ function autoYear() {
   syncChildren();
 }
 
+// How long is left to file for the chosen year, and for the oldest year when its last day is near
+const SOON_DAYS = 90;
+function daysLeft(info) {
+  const [y, m, d] = info.last_day.split("-").map(Number), now = new Date();
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+}
+function deadlineText(info) {
+  const days = daysLeft(info), last = info.last_day.split("-").map(Number).reverse().join(".");
+  const left = days === 0 ? "היום הוא היום האחרון" : days === 1 ? "נשאר יום אחד" : days <= SOON_DAYS ? `נשארו ${days} ימים` : "";
+  return `אפשר להגיש בקשה על שנת ${info.year} עד ${last}${left && `. ${left}`}.`;
+}
+function renderDeadline(info) {
+  const open = state.meta.years.filter((y) => y.fileable && daysLeft(y) >= 0);
+  const lines = open.filter((y) => y === info || (y === open[0] && daysLeft(y) <= SOON_DAYS));
+  const box = $("#deadline");
+  box.hidden = !lines.length;
+  box.className = `alert ${lines.some((y) => daysLeft(y) <= SOON_DAYS) ? "warn" : "info"}`;
+  box.innerHTML = lines.map((y) => `<div>${esc(deadlineText(y))}</div>`).join("");
+}
+
 function renderYear() {
   const sel = $("#yearSelect");
   sel.innerHTML = state.meta.years.map((y) => `<option value="${y.year}" ${y.year === state.year ? "selected" : ""}>${y.year}${y.fileable ? "" : " (לבדיקה בלבד)"}</option>`).join("");
   const info = state.meta.years.find((y) => y.year === state.year);
+  renderDeadline(info);
   const win = $("#windowWarning");
   win.hidden = !info || info.fileable;
   win.textContent = `שימו לב: חלפו יותר מ-6 שנים מסוף שנת ${state.year}, ולכן כבר לא ניתן לבקש עליה החזר. אפשר להשתמש בה לבדיקה בלבד.`;
@@ -1028,8 +1049,9 @@ function renderIncome() {
 }
 
 // ---------- extra amounts ----------
+const inFormYear = (r) => state.year >= (r.from ?? 0) && state.year <= (r.until ?? 9999);   // the form of that year has it
 const amountRows = () => state.meta.amounts.flatMap((g) => g.rows)
-  .filter((r) => state.year >= (r.from ?? 0) && state.year <= (r.until ?? 9999));
+  .filter(inFormYear);
 const spouseAmounts = () => amountRows().filter((r) => state.amounts[r.codes[1]]).map((r) => r.codes[1]);
 
 function renderAmounts() {
@@ -1211,14 +1233,14 @@ function renderDonationResult() {
 
 // ---------- form checkboxes ----------
 const checkItems = () => state.meta.checkboxes.flatMap((g) => g.items);
-const checkVisible = (item) => (!item.married || isMarried()) && (!item.requires || state.checks.has(item.requires));
+const checkVisible = (item) => inFormYear(item) && (!item.married || isMarried()) && (!item.requires || state.checks.has(item.requires));
 const activeChecks = () => checkItems().filter((i) => state.checks.has(i.key) && checkVisible(i)).map((i) => i.key);
 
 function renderChecks() {
   $("#checksForm").innerHTML = state.meta.checkboxes.map((g) => `
     <fieldset class="checks"><legend>${esc(g.title)}</legend>${g.items.some((i) => i.exclusive === "scope") ? help("scope") : ""}${g.items.map((i) => `
       <div class="check-item" data-key="${i.key}"><label class="check-row"><input type="checkbox" name="${i.key}">
-        <span>${esc(i.he)}${i.code ? ` <bdi class="code">${i.code}</bdi>` : ""}
+        <span><span class="check-text">${esc(i.he)}</span>${i.code ? ` <bdi class="code">${i.code}</bdi>` : ""}
         ${i.hint ? `<small class="hint">${esc(i.hint)}</small>` : ""}</span></label>${help(i.key)}</div>`).join("")}
     </fieldset>`).join("");
   syncChecks();
@@ -1229,7 +1251,11 @@ function syncChecks() {
     const row = $(`#checksForm [data-key="${item.key}"]`);
     row.hidden = !checkVisible(item);
     $("input", row).checked = state.checks.has(item.key);
+    if (item.later) $(".check-text", row).textContent = state.year >= item.later.from ? item.later.he : item.he;
   }
+  for (const set of $$("#checksForm fieldset")) set.hidden = $$(".check-item", set).every((row) => row.hidden);
+  // from 2023 the form has one line for the main employer's address
+  $('[name="spouse_employer_address"]').closest("label").hidden = state.year >= 2023;
   renderCredits();
 }
 

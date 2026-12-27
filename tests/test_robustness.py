@@ -187,7 +187,7 @@ def test_scrambled_text_layer_goes_to_ocr(tmp_path, monkeypatch):
     assert "amount ###.##" in text and "150" not in text and "ישראלי" not in text
 
 
-@pytest.mark.parametrize("path", ["form135_builder/templates/form135_2019.pdf", "form135_builder/templates/form135_2020.pdf",
+@pytest.mark.parametrize("path", [*(f"form135_builder/templates/form135_{y}.pdf" for y in range(2019, 2026)),
                                   "tests/fixtures/form106/official_106_blank.pdf"])
 def test_real_forms_are_not_taken_for_scrambled(path):
     from text_extractor.native_pdf_engine import extract_text_from_native_pdf, scrambled_ratio

@@ -23,7 +23,7 @@ from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField
 from form135_builder.form_106_parser import GenericForm106Parser
 from form135_builder.signature import SignatureError, clean_signature, data_url, decode_png
 from form135_builder.section_46_validator import summarize_donations
-from form135_builder.tax_years import TAX_YEARS, supported_years, within_refund_window
+from form135_builder.tax_years import TAX_YEARS, last_day_to_file, supported_years, within_refund_window
 from orchestrator import document_classifier as dc
 from orchestrator.pipeline import ProcessedDocument, process_file
 from orchestrator.problem_report import build as build_report
@@ -83,7 +83,8 @@ def receipt_json(r: DonationReceipt):
 def meta():
     return {
         "version": VERSION,
-        "years": [{"year": y, "verified": TAX_YEARS[y]["verified"], "fileable": within_refund_window(y)}
+        "years": [{"year": y, "verified": TAX_YEARS[y]["verified"], "fileable": within_refund_window(y),
+                   "last_day": last_day_to_file(y)}
                   for y in supported_years()],
         "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
         "checkboxes": CHECKBOX_GROUPS,
@@ -325,7 +326,7 @@ def open_official_simulator(req: CalcIn):
     codes = {k: float(v) for k, v in data.codes.items() if v}
     married = True if status == "נשוי/אה" else (False if status else None)
     try:
-        checks = applicable_checks(req.checks, bool(married))
+        checks = applicable_checks(req.checks, bool(married), req.year)
         credits = applicable_credits(req.credits, bool(married), checks, req.year)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e

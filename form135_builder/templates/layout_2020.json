@@ -76,6 +76,7 @@
     "code_153": {"page": 1, "x": 39.2, "y": 287.9, "w": 10.9, "h": 10.9},
     "paid_help": {"page": 1, "x": 536.2, "y": 617.1, "w": 6.1, "h": 6.1}
   },
+  "children_columns": ["born", "1_5", "6_17", "18"],
   "credit_fields": {
     "children_260_born": {"page": 1, "y": 89.6, "x": 158},
     "children_260_1_5": {"page": 1, "y": 89.6, "x": 123.9},

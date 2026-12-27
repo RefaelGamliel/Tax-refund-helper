@@ -7,7 +7,7 @@ TAX_YEARS = {
     2018: {"donation_min": 180, "verified": False},
     2019: {"donation_min": 190, "verified": True},
     2020: {"donation_min": 190, "verified": True},
-    2021: {"donation_min": 190, "verified": False},
+    2021: {"donation_min": 190, "verified": True},
     2022: {"donation_min": 190, "verified": True},
     2023: {"donation_min": 200, "verified": True},
     2024: {"donation_min": 207, "verified": True},
@@ -26,6 +26,10 @@ def within_refund_window(year: int, today=None) -> bool:
     import datetime
     today = today or datetime.date.today()
     return today.year - REFUND_WINDOW_YEARS <= year <= today.year - 1
+
+
+def last_day_to_file(year: int) -> str:
+    return f"{year + REFUND_WINDOW_YEARS}-12-31"
 
 
 def get_year(year: int) -> dict:

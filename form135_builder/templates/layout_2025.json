@@ -1,0 +1,9 @@
+{
+  "_comment": "Only what differs from 2024: the virtual currency question has yes and no boxes.",
+  "base": 2024,
+  "source_year": 2025,
+  "checkboxes": {
+    "virtual_currency": {"x": 255.8},
+    "virtual_currency_no": {"page": 0, "x": 234.2, "y": 148.2, "w": 6.1, "h": 6.1}
+  }
+}

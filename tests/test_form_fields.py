@@ -8,7 +8,7 @@ from form135_builder.amount_fields import ROWS, applicable_amounts, offered
 from form135_builder.credit_fields import applicable_credits
 from form135_builder.final_report_builder import build_form135_data, render_form135
 from form135_builder.models import PersonalDetails
-from form135_builder.official_form import render_official
+from form135_builder.official_form import available_templates, load_layout, render_official
 from webapp.server import app
 
 client = TestClient(app, base_url="http://127.0.0.1")
@@ -19,13 +19,14 @@ def _words(pdf, page):
         return doc.pages[page].extract_words()
 
 
-@pytest.mark.parametrize("year", [2019, 2020])
+@pytest.mark.parametrize("year", available_templates())
 def test_every_amount_is_printed_beside_its_code(year):
     amounts = {code: 1001 + n for n, (code, (row, _)) in enumerate(ROWS.items()) if offered(row, year)}
     data = build_form135_data(year, PersonalDetails(marital_status="נשוי/אה"), [], amounts=amounts)
     pdf, mode = render_form135(data)
     assert mode == "official" and render_official.last_missing_codes == []
-    words = [w for w in _words(pdf, 0) if w["top"] > 430] + _words(pdf, 1)    # below the page title
+    # below the page titles, which hold the form's own number (135)
+    words = [w for w in _words(pdf, 0) if w["top"] > 430] + [w for w in _words(pdf, 1) if w["top"] > 25]
     for code, value in amounts.items():
         w = [w for w in words if w["text"] == f"{value:,}"]
         assert len(w) == 1, code
@@ -33,9 +34,46 @@ def test_every_amount_is_printed_beside_its_code(year):
                    for c in words), code
 
 
+@pytest.mark.parametrize("year", available_templates())
+def test_amounts_from_form_106_have_a_box(year):
+    from form135_builder.codes import FIELDS_106
+    from form135_builder.official_form import TEMPLATES_DIR, _analyze
+    codes, _, _ = _analyze(f"{TEMPLATES_DIR}/form135_{year}.pdf", load_layout(year)["code_occurrence_max_top"])
+    assert {c for f in FIELDS_106.values() for c in f["codes"]} <= set(codes)
+
+
+@pytest.mark.parametrize("year", available_templates())
+def test_personal_details_do_not_touch_each_other_or_the_printed_words(year):
+    long = "אבגדהוזחטיכלמנסעפצקרשת" * 3
+    keys = ("occupation", "employer_address", "spouse_occupation", "spouse_employer_address")
+    person = PersonalDetails(marital_status="נשוי/אה", work_phone="02-5000001", spouse_work_phone="02-5000002",
+                             **{k: long for k in keys})
+    data = build_form135_data(year, person, [])
+    data.employers = [{"name": long, "income": 9 - n, "tax": 0, "tax_file": "", "owner": o}
+                      for n, o in enumerate(["filer", "spouse"] * 3)]
+    pdf, _ = render_form135(data)
+    with pdfplumber.open(io.BytesIO(pdf)) as doc:
+        page = doc.pages[0]
+        ours = [w for w in page.extract_words(extra_attrs=["fontname"]) if "F135" in w["fontname"] or "Arial" in w["fontname"]
+                or "DejaVu" in w["fontname"]]
+        table = [w for w in ours if 309 < w["top"] < 386]
+        walls = [r for r in page.lines if r["x1"] - r["x0"] < 1 and 309 <= r["top"] < 386]
+        printed = [w for w in page.extract_words() if 309 < w["top"] < 386 and w["text"] != "/"]
+    spots = [k for k in load_layout(year)["text"] if any(p in k for p in ("employer", "occupation", "work_phone"))]
+    assert len(table) == len(spots)
+    texts = {(w["x0"], w["top"]) for w in table}
+    for w in table:
+        for other in table + [p for p in printed if (p["x0"], p["top"]) not in texts]:
+            if other is not w:
+                assert w["x1"] <= other["x0"] or other["x1"] <= w["x0"] or w["bottom"] <= other["top"] + 1 \
+                    or other["bottom"] <= w["top"] + 1, (w["top"], other["top"])
+        assert not any(w["x0"] < r["x0"] < w["x1"] and r["top"] < w["bottom"] - 1 and w["top"] + 1 < r["bottom"] for r in walls)
+
+
 def test_amount_rules():
     assert applicable_amounts({"194": 5, "196": 5, "213": 5, "059": 0}, False, 2019) == {"194": 5}
     assert set(applicable_amounts({"053": 1, "050": 1}, False, 2020)) == {"050"}
+    assert set(applicable_amounts({"059": 1, "011": 1}, False, 2025)) == {"011"}
     for bad in ({"158": 1}, {"194": -1}, {"194": float("nan")}):
         with pytest.raises(ValueError):
             applicable_amounts(bad, False, 2020)

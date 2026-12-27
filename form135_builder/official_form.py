@@ -63,8 +63,8 @@ def _analyze(template_path, max_top):
             sizes.append((float(page.width), float(page.height)))
             for w in page.extract_words(extra_attrs=["size"]):
                 if re.fullmatch(r"\d{3}", w["text"]) and (
-                        w["top"] > 430 if pi == 0 else w["top"] < max_top):
-                    # page 1 starts with the form's own number (135); page 2 ends with an office-use area
+                        w["top"] > 430 if pi == 0 else 25 < w["top"] < max_top):
+                    # both pages start with the form's own number (135); page 2 ends with an office-use area
                     codes.setdefault(w["text"], (pi, w["x0"], w["bottom"], w["size"]))
             # printed years: runs of chars forming 20xx
             chars = page.chars
@@ -92,8 +92,17 @@ def _font_paths():
 
 
 def load_layout(template_year):
+    """Positions on the form of that year. A layout with "base" holds only what differs from another year's."""
     with open(os.path.join(TEMPLATES_DIR, f"layout_{template_year}.json"), encoding="utf-8") as f:
-        return json.load(f)
+        layout = json.load(f)
+    return _merge(load_layout(layout["base"]), layout) if "base" in layout else layout
+
+
+def _merge(base, changes) -> dict:
+    """null removes an entry that the form no longer has."""
+    out = {**base, **{k: _merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+                      for k, v in changes.items()}}
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def _text_values(data) -> dict:
@@ -190,10 +199,11 @@ def render_official(data, template_year=None) -> bytes:
         c = canvases[box["page"]]
         size = box["h"] * 1.3
         c.setFont("F135B", size)
-        c.drawCentredString(box["x"] + box["w"] / 2, y_of(box["page"], box["y"] + box["h"] / 2 + size * 0.36), "X")
+        for x, y in [(box["x"], box["y"]), *box.get("also", [])]:
+            c.drawCentredString(x + box["w"] / 2, y_of(box["page"], y + box["h"] / 2 + size * 0.36), "X")
 
     # credit-point details: numbers and dates
-    for key, value in form_values(data.credits).items():
+    for key, value in form_values(data.credits, layout["children_columns"]).items():
         spot = layout.get("credit_fields", {}).get(key)
         if not spot:
             continue

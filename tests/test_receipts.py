@@ -103,7 +103,7 @@ def test_handwritten_receipts_are_not_swallowed():
     assert [r.pages for r in receipts] == [[1], [2]] and all(r.amount is None and r.warnings for r in receipts)
 
 
-@pytest.mark.parametrize("year", [2019, 2020])
+@pytest.mark.parametrize("year", range(2019, 2026))
 def test_lowest_donation_is_the_one_in_the_notes_of_the_official_form(year):
     import pypdfium2
     from form135_builder.tax_years import TAX_YEARS

@@ -2,8 +2,11 @@
 # The boxes a filer can mark with X on Form 135 (marital status is separate).
 # Positions are in templates/layout_<year>.json under "checkboxes".
 #
+# "from"/"until" limit an item to the tax years whose form has it.
 # "simulator_only" items have no box on the form.
 # Nothing is marked automatically: these are the filer's own declarations.
+
+from .amount_fields import offered
 
 GROUPS = [
     {"title": "הדו\"ח הוא על", "items": [
@@ -13,11 +16,13 @@ GROUPS = [
         {"key": "spouse_separate", "he": "בן/בת זוגי מגיש/ה דוח נפרד. מצ\"ב הדוח/הצהרה של בן/בת זוגי",
          "married": True, "exclusive": "spouse_report"},
         {"key": "spouse_no_income", "he": "אין הכנסה לבן/בת זוגי", "married": True, "exclusive": "spouse_report"},
-        {"key": "blind_disabled", "he": "אני או בן/בת זוגי עיוור/נכה לפי סעיף 9(5) לפקודה"},
+        {"key": "blind_disabled", "he": "אני או בן/בת זוגי עיוור/נכה לפי סעיף 9(5) לפקודה",
+         "later": {"from": 2022, "he": "אני או בן/בת זוגי עיוור/נכה לפי סעיף 9(5) לפקודה ומקבל גמלה ממשרד הביטחון/פעולות איבה"}},
         {"key": "blind_filer", "he": "הסעיף הקודם נוגע אליי", "requires": "blind_disabled", "simulator_only": True,
          "hint": "לסימולטור בלבד. בטופס יש משבצת אחת לשניכם"},
         {"key": "blind_spouse", "he": "הסעיף הקודם נוגע לבן/בת הזוג", "requires": "blind_disabled",
          "simulator_only": True, "married": True},
+        {"key": "living_together", "he": "נשוי/אה וחי/ה ביחד עם בן/ת הזוג", "married": True, "from": 2022},
     ]},
     {"title": "עולה חדש או תושב חוזר (אני או בן/בת זוגי)", "items": [
         {"key": "new_immigrant", "he": "עולה חדש"},
@@ -27,7 +32,16 @@ GROUPS = [
     {"title": "הכנסות מיוחדות בשנת המס", "items": [
         {"key": "internet_income", "he": "הכנסות מפעילות באינטרנט (מסחר, שיווק, פרסום וכד')"},
         {"key": "renewable_energy", "he": "הכנסות בהתאם לחוק אנרגיות מתחדשות"},
-        {"key": "virtual_currency", "he": "הכנסות מימוש מטבע וירטואלי, לרבות המרה למטבעות אחרים"},
+        {"key": "virtual_currency", "he": "הכנסות מימוש מטבע וירטואלי, לרבות המרה למטבעות אחרים", "exclusive": "virtual"},
+        {"key": "virtual_currency_no", "he": "לא היו לי הכנסות ממימוש מטבע וירטואלי", "exclusive": "virtual",
+         "from": 2025},
+    ]},
+    {"title": "דמי לידה ותרומות", "items": [
+        {"key": "maternity_yes", "he": "פריסת דמי לידה לשנה הבאה: כן, אני מבקשת", "exclusive": "maternity", "from": 2022,
+         "hint": "רק למי שקיבלה דמי לידה מביטוח לאומי"},
+        {"key": "maternity_no", "he": "פריסת דמי לידה לשנה הבאה: לא", "exclusive": "maternity", "from": 2022},
+        {"key": "donations_view", "married": True, "from": 2024,
+         "he": "קיבלתי אישור מבן/בת זוגי לצפות בפירוט התרומות. מצ\"ב הצהרת בן זוגי"},
     ]},
     {"title": "נקודות זיכוי", "items": [
         {"key": "code_020", "he": "תושב/ת ישראל", "code": "020"},
@@ -63,12 +77,12 @@ GROUPS = [
 ITEMS = {item["key"]: item for group in GROUPS for item in group["items"]}
 
 
-def applicable_checks(keys, married) -> list:
-    """Marks that apply to this filer. Raises ValueError on unknown or contradictory ones."""
+def applicable_checks(keys, married, year) -> list:
+    """Marks that apply to this filer and tax year. Raises ValueError on unknown or contradictory ones."""
     unknown = [k for k in keys if k not in ITEMS]
     if unknown:
         raise ValueError(f"unknown checkbox: {', '.join(unknown)}")
-    chosen = [k for k in ITEMS if k in keys and (married or not ITEMS[k].get("married"))]
+    chosen = [k for k in ITEMS if k in keys and (married or not ITEMS[k].get("married")) and offered(ITEMS[k], year)]
     chosen = [k for k in chosen if ITEMS[k].get("requires", k) in chosen]
     seen = {}
     for k in chosen:

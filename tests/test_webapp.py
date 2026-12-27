@@ -35,7 +35,7 @@ def test_full_flow(tmp_path):
     assert (totals["total"], totals["via_employer"]) == (1800, 600)
     pdf = client.post("/api/form135", json=body)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
-    assert pdf.headers["x-form-mode"] == "official_adapted"
+    assert pdf.headers["x-form-mode"] == "official"
 
 
 def test_rejects_unsupported_file():
