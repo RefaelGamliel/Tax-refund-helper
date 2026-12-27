@@ -19,6 +19,10 @@
 </header>
 
 <nav class="stepper" id="stepper"></nav>
+<div class="save-bar small muted">
+  <span>הנתונים נשמרים לבד בדפדפן הזה, במחשב הזה בלבד. <span id="saveNote" role="status"></span></span>
+  <button type="button" class="btn" id="clearAll" hidden>מחיקת כל הנתונים</button>
+</div>
 
 <main>
   <div class="couple-bar" id="coupleBar" hidden>
@@ -200,7 +204,7 @@
     <div class="card">
       <h2>הפקת טופס 135</h2>
       <h3>תאריך וחתימות</h3>
-      <p class="muted small">לא חובה. אפשר גם להדפיס ולחתום ביד. צלמו או סרקו חתימה בעט כהה על דף לבן, והרקע יוסר לבד. כל אחד מבני הזוג צריך לצרף את החתימה שלו בעצמו, אחרי שבדק את הטופס. החתימות נשארות במחשב הזה, לא נשמרות ולא נשלחות לסימולטור.</p>
+      <p class="muted small">לא חובה. אפשר גם להדפיס ולחתום ביד. צלמו או סרקו חתימה בעט כהה על דף לבן, והרקע יוסר לבד. כל אחד מבני הזוג צריך לצרף את החתימה שלו בעצמו, אחרי שבדק את הטופס. החתימות נשמרות רק בדפדפן הזה, עם שאר הנתונים, ולא נשלחות לסימולטור.</p>
       <label class="inline-field">תאריך מילוי הטופס <input type="date" id="signDate"></label>
       <div class="signatures" id="signatures"></div>
       <ul class="notes" id="missing"></ul>
@@ -218,5 +222,6 @@
 </dialog>
 <div class="toast" id="toast" hidden></div>
 <script src="/static/app.js"></script>
+<script src="/static/storage.js"></script>
 </body>
 </html>

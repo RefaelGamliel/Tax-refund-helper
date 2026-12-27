@@ -1,5 +1,5 @@
-// Front-end for the local Form 135 helper. All user data lives in this page's
-// memory only; the local server is stateless.
+// Front-end for the local Form 135 helper. All user data lives in this page, and storage.js
+// keeps a copy in this browser; the local server is stateless.
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -116,6 +116,9 @@ dz.addEventListener("dragleave", () => dz.classList.remove("over"));
 dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); upload([...e.dataTransfer.files]); });
 $("#fileInput").addEventListener("change", (e) => { upload([...e.target.files]); e.target.value = ""; });
 
+// A file dropped beside a drop area would replace the page with the file
+for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+
 async function upload(files) {
   const hashes = await Promise.all(files.map(fileHash));
   await Promise.all(files.map((f, i) => {
@@ -152,12 +155,15 @@ function viewButton(docId) {
 
 function openDoc(docId) {
   const doc = state.docs.find((d) => d.id === docId);
-  if (!doc) return;
-  const url = URL.createObjectURL(new Blob([doc.file], { type: viewType(doc) }));
-  const view = document.createElement(viewType(doc) === "application/pdf" ? "iframe" : "img");
+  if (doc) openViewer(new Blob([doc.file], { type: viewType(doc) }), doc.name);
+}
+
+function openViewer(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const view = document.createElement(blob.type === "application/pdf" ? "iframe" : "img");
   view.src = url;
-  view.title = view.alt = doc.name;
-  $("#viewerName").innerHTML = file(doc.name);
+  view.title = view.alt = name;
+  $("#viewerName").innerHTML = file(name);
   $("#viewerTab").href = url;
   $("#viewerBody").replaceChildren(view);
   $("#viewer").onclose = () => {
@@ -1284,13 +1290,14 @@ function renderSignatures() {
     card.innerHTML = `<div>${esc(title)}</div>${state.signatures[who] ? `<img src="${state.signatures[who]}" alt="${esc(title)}">` : ""}
       <input type="file" accept=".jpg,.jpeg,.png" hidden aria-label="${esc(title)}">
       <button type="button" class="btn">${state.signatures[who] ? "החלפה" : "בחירת תמונה"}</button>
-      ${state.signatures[who] ? '<button type="button" class="btn" data-remove>הסרה</button>' : ""}<div class="err small"></div>`;
+      ${state.signatures[who] ? "" : '<span class="muted small">או גרירה לכאן</span>'}
+      ${state.signatures[who] ? '<button type="button" class="btn" data-show>צפייה</button> <button type="button" class="btn" data-remove>הסרה</button>' : ""}<div class="err small"></div>`;
     const input = $("input", card);
     $("button", card).onclick = () => input.click();
-    input.onchange = async () => {
-      if (!input.files[0]) return;
+    const read = async (image) => {
+      if (!image) return;
       const body = new FormData();
-      body.append("file", input.files[0]);
+      body.append("file", image);
       try {
         const res = await fetch("/api/signature", { method: "POST", body });
         const r = await res.json();
@@ -1302,6 +1309,12 @@ function renderSignatures() {
         input.value = "";
       }
     };
+    input.onchange = () => read(input.files[0]);
+    card.ondragover = (e) => { e.preventDefault(); card.classList.add("over"); };
+    card.ondragleave = (e) => { if (!card.contains(e.relatedTarget)) card.classList.remove("over"); };
+    card.ondrop = (e) => { e.preventDefault(); card.classList.remove("over"); read(e.dataTransfer.files[0]); };
+    const show = async () => openViewer(await (await fetch(state.signatures[who])).blob(), title);
+    for (const el of $$("[data-show], img", card)) el.onclick = show;
     const remove = $("[data-remove]", card);
     if (remove) remove.onclick = () => { delete state.signatures[who]; renderSignatures(); };
     box.append(card);
@@ -1428,7 +1441,7 @@ async function pollSimulator() {
 }
 
 // ---------- init ----------
-(async function init() {
+const ready = (async function init() {
   state.meta = await (await fetch("/api/meta")).json();
   $("#localities").innerHTML = state.meta.localities.map((n) => `<option value="${esc(n)}">`).join("");
   renderChecks();

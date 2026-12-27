@@ -2,13 +2,14 @@
 # Local-only API. Stateless: uploaded files are parsed and deleted immediately;
 # all user data lives in the browser and is sent back with each request.
 import os
+import re
 import sys
 import tempfile
 from decimal import Decimal
 from typing import Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -37,9 +38,20 @@ app = FastAPI(title="Tax Refund Helper")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+@app.middleware("http")
+async def always_current(request, call_next):
+    """Without this the browser may keep showing the page from before an update."""
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
+    return response
+
+
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC, "index.html"))
+    with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    # an address of its own for every version of a script, so an old copy is never used
+    return HTMLResponse(re.sub(r'/static/([\w.]+)', lambda m: f"{m.group(0)}?v={os.path.getmtime(os.path.join(STATIC, m.group(1))):.0f}", html))
 
 
 # ---- serialization -------------------------------------------------------------

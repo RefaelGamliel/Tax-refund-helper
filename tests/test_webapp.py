@@ -1,3 +1,4 @@
+import re
 import pytest
 from fastapi.testclient import TestClient
 
@@ -123,3 +124,19 @@ def test_payslip_offers_its_holders_id(tmp_path):
         item = client.post("/api/documents", files=[("files", ("slip.pdf", f, "application/pdf"))]).json()[0]
     assert item["doc_type"] == "payslip" and item["error"]
     assert item["payslip"] == {"employee_id": "000000026", "id_hints": ["000000026"], "tax_year": 2020, "employer_name": ""}
+
+
+def test_browser_never_keeps_an_old_page():
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    scripts = re.findall(r'src="(/static/[\w.]+\?v=\d+)"', page.text)
+    assert len(scripts) == 2
+    for url in scripts:
+        r = client.get(url)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+    assert client.get("/api/meta").headers["cache-control"] == "no-store"
+
+
+def test_saved_work_never_includes_passwords():
+    source = client.get("/static/storage.js").text
+    assert "({ file, password, ...d }) => d" in source and "fetch(" not in source

@@ -88,8 +88,12 @@ main { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
 .doc-owner.unknown { background: var(--warn-soft); }
 .doc-owner .doclist { margin-top: 4px; }
 .doc-summary { margin: 2px 0 0; }
+.save-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; max-width: 980px; margin: 8px auto 0; padding: 0 16px; }
+.save-bar .btn { padding: 4px 10px; font-size: .8rem; }
 .signatures { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0; }
 .signature { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.signature.over { border-color: var(--primary); background: #dfe8ff; }
+.signature img { cursor: zoom-in; }
 .signature img { display: block; width: 100%; height: 80px; object-fit: contain; background: #fff; margin: 8px 0; }
 .signature .err { color: var(--err); }
 .receipt-list { margin: 4px 0 0; padding-inline-start: 18px; }
