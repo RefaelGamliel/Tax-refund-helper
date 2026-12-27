@@ -6,6 +6,7 @@ import pdfplumber
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 
 from .errors import PDFPasswordRequired, TooManyPages
+from .hebrew import decode_old_hebrew, is_old_hebrew
 
 MAX_PAGES = 100
 
@@ -51,6 +52,12 @@ def scrambled_ratio(text):
     return mixed / len(words)
 
 
+def _glued(words):
+    """Words that swallowed the spaces between them: small print has spaces narrower than the usual gap."""
+    hebrew = [w["text"] for w in words if len(re.findall(r"[א-ת]", w["text"])) >= 2]
+    return len(hebrew) >= 10 and sum(len(re.findall(r"[א-ת]", t)) > 12 for t in hebrew) > 0.1 * len(hebrew)
+
+
 def extract_text_from_native_pdf(pdf_path, password=None):
     """Return a list of pages: {"page_num", "full_text", "words": [{"text", "bbox"}]}.
 
@@ -63,9 +70,15 @@ def extract_text_from_native_pdf(pdf_path, password=None):
                 raise TooManyPages(len(pdf.pages))
             for i, page in enumerate(pdf.pages):
                 page_text = page.extract_text() or ""
+                words = page.extract_words()
+                decode = decode_old_hebrew if is_old_hebrew(page_text) else str
+                if _glued([{"text": decode(w["text"])} for w in words]):
+                    page_text = page.extract_text(x_tolerance_ratio=0.12) or ""
+                    words = page.extract_words(x_tolerance_ratio=0.12)
+                page_text = decode(page_text)
                 words_data = [
-                    {"text": w["text"], "bbox": [w["x0"], w["top"], w["x1"], w["bottom"]]}
-                    for w in page.extract_words()
+                    {"text": decode(w["text"]), "bbox": [w["x0"], w["top"], w["x1"], w["bottom"]]}
+                    for w in words
                 ]
                 pages.append({"page_num": i + 1, "full_text": page_text, "words": words_data,
                               "width": float(page.width),

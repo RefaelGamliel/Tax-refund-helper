@@ -14,8 +14,11 @@ import sys
 from functools import lru_cache
 
 from form135_builder import registry
-from form135_builder.codes import CODE_TO_KEY
-from form135_builder.form_106_parser import israeli_id_valid
+from form135_builder.codes import CODE_TO_KEY, FIELDS_106
+from form135_builder.general_106 import compare_rules, key_of
+from form135_builder.layouts_106 import center_y, explain, is_amount, is_code, page_scale, row_of
+from form135_builder.form_106_parser import form_106_pages, israeli_id_valid, normalize_words
+from form135_builder.org_names import VENDOR_NAMES
 from orchestrator import document_classifier as dc
 from orchestrator.pipeline import process_file
 
@@ -38,6 +41,9 @@ EXTRA_VOCAB = """
 תואר ראשון שני שלישי אקדמי מקצוע לימודים הלימודים סיום סיים סיימה זכאות זכאי זכאית לתואר 119 תוספת פעילות רמה א
 עולה עלייה העלייה חוזר חזרה החזרה 127 116א 116ד 161 867 857 837
 הפועלים פועלים דיסקונט טפחות הבינלאומי בינלאומי מרכנתיל יהב מסד פאגי פאג"י מוניציפל פפר זירו בנקאות טלפונית דיגיטלית סניפי הסניפים לקוחות שירות מוקד
+קוד שדה/סעיף שדה/קוד תאור תיאור הסכום סכום המשולמים מרכיב הפקדות מעסיק עבור עבודה תשלומי תשלום מצטבר שוטף נכלל בשדה עמית שכיר הפנסיה
+הערות החתימה חתימה וחותמת שובר משולבת הודעה תחנת מפעל המפעל סניף גמל/קצבה פטורים וזיכויים אובדן כושר לפנסיה לביטוח לבריאות
+עוקץ מערכות עוקצ"ע ע.ל ORACLE SAP מרכבה הדפסה דף חשב השכר המוסד לביטוח ההכנסה שדות בסך חודש שנתי
 עמוד מתוך תאריך הפקה הופק ע"י חילן מלם תים מיכפל סינאל שקלים ש"ח ₪ קוד שדה בטופס 135 1301
 """.split()
 
@@ -63,10 +69,30 @@ def vocabulary():
     return {t for t in (w.strip(":;,.()") for w in words if w) if not PERSONAL_WORDS.search(t)}
 
 
+# Pairs of codes printed on a Form 106. A comma or a two-digit code is shown only inside parentheses:
+# without them "NN,NNN" is an amount and "11/12" may be a date.
+CODE_PAIRS = {frozenset(spec["codes"]) for spec in FIELDS_106.values()} | {
+    frozenset(p) for p in (("218", "219"), ("258", "272"), ("093", "193"), ("068", "069"), ("109", "309"))}
+KNOWN_CODES = {c for pair in CODE_PAIRS for c in pair}
+CODE_PAIR = re.compile(r"\((\d{2,3})[,/](\d{2,3})\)|(?<![\d,./-])(\d{3})/(\d{3})(?![\d,./-])|\((42)\)")
+
+
 def mask(token):
+    """Like mask_plain, but a known pair of form codes inside the token stays readable."""
+    t = token.strip()
+    out, last = "", 0
+    for m in CODE_PAIR.finditer(t):
+        if frozenset(c.zfill(3) for c in m.groups() if c) in CODE_PAIRS:
+            out += mask_plain(t[last:m.start()]) + m.group(0)
+            last = m.end()
+    return out + mask_plain(t[last:]) if last else mask_plain(token)
+
+
+def mask_plain(token):
     t = token.strip()
     m = re.fullmatch(r"\(?(\d{3})(?:/(\d{3}))?\)?", t)
-    if m and any(c in CODE_TO_KEY for c in m.groups() if c):
+    # a lone "158" may be an amount; only a code with a leading zero cannot be one
+    if m and any(c in CODE_TO_KEY for c in m.groups() if c) and (m.group(2) or t.strip("()").startswith("0")):
         return t
     if re.fullmatch(r"\(\d{3}/\d{3}\)", t):   # a printed code pair, even one we don't know
         return t
@@ -76,6 +102,8 @@ def mask(token):
         return t
     core = t.strip(":;,.()\"'")
     if core in {"106", "135", "1301", "46", "47", "45א"}:
+        return t
+    if re.fullmatch("|".join(VENDOR_NAMES.values()), core):     # the payroll program is not a personal detail
         return t
     if core in vocabulary() and not re.search(r"\d", core):
         return t
@@ -94,10 +122,52 @@ def mask_numbers(text):
     """Hide every number in one of our own messages, except Form 135 codes."""
     def repl(m):
         t = m.group(0)
-        if re.fullmatch(r"\d{3}", t) and t in CODE_TO_KEY:
+        if re.fullmatch(r"\d{3}", t) and t in CODE_TO_KEY and re.search(r"(?:קוד |\d/)$", text[:m.start()]):
             return t
         return re.sub(r"\d", "#", t)
     return re.sub(r"\d(?:[\d,.]*\d)?", repl, text)
+
+
+def scan_details(path, password=None):
+    """The size and kind of the pictures in a scanned PDF, not what they show."""
+    out = []
+    try:
+        import pypdfium2 as pdfium
+        from pypdfium2 import raw
+        pdf = pdfium.PdfDocument(path, password=password or None)
+        for n, page in enumerate(pdf, 1):
+            images = [o for o in page.get_objects(max_depth=3) if o.type == raw.FPDF_PAGEOBJ_IMAGE]
+            for o in images[:3]:
+                m = o.get_metadata()
+                out.append(f"page {n} ({page.get_width():.0f}x{page.get_height():.0f} points): picture {m.width}x{m.height} pixels, "
+                           f"{m.bits_per_pixel} bits, {m.horizontal_dpi:.0f} dpi, {'/'.join(o.get_filters())}, of {len(images)}")
+        pdf.close()
+    except Exception as e:
+        out.append(f"pictures: ERROR {type(e).__name__}")
+    return out
+
+
+def code_rows(pages):
+    """What stands on the row of every code that was found, and which halves of codes stayed alone. Amounts stay hidden."""
+    out = []
+    for page in form_106_pages(pages):
+        words = normalize_words(page.get("words", []))
+        for code in filter(is_code, words):
+            row = sorted(row_of(code, words, 7 * page_scale(page)), key=lambda w: -w["bbox"][2])
+            if key_of(code):
+                out.append(f"code {code['text']} at {code['bbox'][2]:.0f}, y={center_y(code):.0f}: " + "  ".join(
+                    f"{w['bbox'][2]:.0f}:{mask(w['text'])}" + (f" ({w['conf']:.0f}%)" if is_amount(w) and "conf" in w else "") for w in row))
+        # the closer look at the numbers of a scan: the size of each place and the shape of its readings
+        for box, readings, accepted in page.get("cells") or []:
+            if box[2] - box[0] >= 8 and any(re.search(r"\d", r) for r in readings):
+                out.append(f"cell {box[0]:.0f}-{box[2]:.0f}, y={(box[1] + box[3]) / 2:.0f}, height {box[3] - box[1]:.0f}: "
+                           f"{'read' if accepted else 'NOT READ'} " + " | ".join(mask(r) or "-" for r in readings))
+        for w in words:      # only a number beside a bracket, so an amount is never shown
+            m = re.fullmatch(r"[()\[\]{},]*(\d{3})[()\[\]{},]*", w["text"])
+            if m and re.search(r"[()\[\]{}]", w["text"]):
+                shown = w["text"] if m.group(1) in KNOWN_CODES else mask_plain(w["text"])
+                out.append(f"half of a code at {w['bbox'][2]:.0f}, y={center_y(w):.0f}: {shown}")
+    return "\n".join(out)
 
 
 def _lines(words):
@@ -126,6 +196,8 @@ def report(path, password=None, forced_type=None):
     except Exception as e:
         p(f"native text layer: ERROR {type(e).__name__}")   # the message may contain the path
 
+    if path.lower().endswith(".pdf"):
+        out += scan_details(path, password)
     doc = process_file(path, forced_type=forced_type, password=password, display_name=os.path.basename(path))
     p(f"classified as: {doc.doc_type}  error_code: {doc.error_code or '-'}")
     if doc.error and doc.error_code != "unreadable":   # that one embeds the raw exception
@@ -140,6 +212,10 @@ def report(path, password=None, forced_type=None):
         e = doc.parsed
         p(f"layout: {e.layout or 'unknown'}  vendor: {e.issuer}  year: {e.tax_year}  tax file found: {bool(e.employer_tax_file)}  "
           f"employee id found: {bool(e.employee_id)}  possible ids: {len(e.id_hints)}  employer name: {mask_label(e.employer_name) or '-'}")
+        if doc.doc_type == dc.FORM_106:
+            p(explain(doc.pages))
+            p(compare_rules(doc.pages, e.fields))
+            p(code_rows(doc.pages))
         for k, f in e.fields.items():
             p(f"  field {k}: {mask(str(f.value))}  via {mask_label(f.source_label)}")
         for w in e.warnings:
@@ -188,7 +264,7 @@ def report(path, password=None, forced_type=None):
                   f"digits={len(w['text'])} checksum ok: {israeli_id_valid(w['text'])}")
 
     for pg in doc.pages:
-        p(f"\n===== page {pg['page_num']} (words with x position, right to left) =====")
+        p(f"\n===== page {pg['page_num']}, width {pg.get('width') or 0:.0f} (words with x position, right to left) =====")
         for cy, ws in _lines(pg.get("words", [])):
             ws.sort(key=lambda w: -w["bbox"][2])
             p(f"y={cy:6.1f} | " + "  ".join(f"{w['bbox'][2]:.0f}:{mask(w['text'])}" for w in ws))

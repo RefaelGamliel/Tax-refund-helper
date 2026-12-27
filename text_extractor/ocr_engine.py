@@ -21,6 +21,8 @@ os.environ.setdefault("OMP_THREAD_LIMIT", "1")   # pages run in parallel, so eac
 
 
 MAX_OCR_PAGES = 60
+LOW_WIDTH = 1100     # below it digits are misread even after enlarging
+MIN_WIDTH = 1900     # pixels; about 230 dots per inch on an A4 page
 MAX_SIDE = 5000      # pixels; an A4 page has 3508
 
 # Tesseract adds invisible direction marks to Hebrew words, which break text matching
@@ -55,8 +57,39 @@ def _poppler_path():
     return os.getenv("POPPLER_BIN_PATH") or None
 
 
+def enlarge(image):
+    """Digits in a small screenshot are too small to read reliably, so it is enlarged first."""
+    times = min(MIN_WIDTH / max(image.size[0], 1), MAX_SIDE / max(*image.size, 1), 4)
+    if times <= 1.2:
+        return image
+    from PIL import Image
+    return image.convert("L").resize((round(image.size[0] * times), round(image.size[1] * times)), Image.LANCZOS)
+
+
+def straighten(image):
+    """Turn a page that was scanned at a small angle, so that a row is at the same height along all of it."""
+    from PIL import Image
+    small = image.convert("L")
+    small = small.resize((700, max(1, round(700 * small.size[1] / max(small.size[0], 1)))), Image.BOX)
+    if not 200 <= small.size[1] <= 3000:
+        return image
+
+    def sharpness(angle):      # rows of text and the gaps between them differ most when the page is straight
+        turned = small.rotate(angle, resample=Image.BILINEAR, fillcolor=255) if angle else small
+        rows = turned.crop((35, 0, 665, turned.size[1])).resize((1, turned.size[1]), Image.BOX).tobytes()
+        return sum((a - b) ** 2 for a, b in zip(rows, rows[1:]))
+
+    best = max((i / 2 for i in range(-8, 9)), key=sharpness)
+    best = max((best + i / 10 for i in range(-4, 5)), key=sharpness)
+    if abs(best) < 0.15 or sharpness(best) < 1.1 * sharpness(0):
+        return image
+    return image.convert("L").rotate(best, resample=Image.BICUBIC, expand=True, fillcolor=255)
+
+
 def process_image_to_data(image, page_num=1):
     pytesseract = _configure_tesseract()
+    low_resolution = image.size[0] < LOW_WIDTH
+    image = straighten(enlarge(image))
     custom_config = r'--psm 11'
     try:
         data = pytesseract.image_to_data(
@@ -77,11 +110,13 @@ def process_image_to_data(image, page_num=1):
         words_list.append({
             "text": text,
             "bbox": [x0, top, x0 + data['width'][i], top + data['height'][i]],
+            "conf": float(data['conf'][i]),
         })
         full_text.append(text)
 
     return {"page_num": page_num, "full_text": " ".join(full_text), "words": words_list,
-            "width": float(image.size[0]),
+            "width": float(image.size[0]), "low_resolution": low_resolution,
+            "picture": lambda _image=image.convert("L"): (_image, _configure_tesseract()),
             "reread": lambda bbox, _image=image.copy(): reread_numbers(_image, bbox)}
 
 
@@ -101,6 +136,22 @@ def reread_numbers(image, bbox) -> list:
     return out
 
 
+def _scan_scale(page):
+    """A page that is one small picture is taken at the picture's own size, so that enlarge() sees how small it is."""
+    from pypdfium2 import raw
+    try:
+        images = [o for o in page.get_objects(max_depth=3) if o.type == raw.FPDF_PAGEOBJ_IMAGE]
+        if len(images) == 1:
+            left, bottom, right, top = images[0].get_bounds()
+            width, height = page.get_size()
+            pixels = images[0].get_metadata().width
+            if (right - left) * (top - bottom) >= 0.7 * width * height and pixels / (right - left) < 200 / 72:
+                return pixels / (right - left)
+    except Exception:      # an unusual picture: the page is rendered as usual
+        pass
+    return None
+
+
 def _render_with_pdfium(pdf_path, password=None, scale=300 / 72):
     """Rasterize with pypdfium2 (installed with pdfplumber; no Poppler needed)."""
     import pypdfium2 as pdfium
@@ -109,7 +160,7 @@ def _render_with_pdfium(pdf_path, password=None, scale=300 / 72):
         if len(pdf) > MAX_OCR_PAGES:
             raise TooManyPages(len(pdf))
         # a page may declare any size at all, so its picture is limited
-        return [page.render(scale=min(scale, MAX_SIDE / max(*page.get_size(), 1))).to_pil() for page in pdf]
+        return [page.render(scale=min(_scan_scale(page) or scale, MAX_SIDE / max(*page.get_size(), 1))).to_pil() for page in pdf]
     finally:
         pdf.close()
 

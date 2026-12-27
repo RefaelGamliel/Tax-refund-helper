@@ -150,4 +150,4 @@ def test_every_explanation_has_a_place_on_the_page():
     keys = set(re.findall(r"^  (\w+): \[", (static / "help.js").read_text(encoding="utf-8"), re.M))
     slots = set(re.findall(r'data-help="(\w+)"', (static / "index.html").read_text(encoding="utf-8")))
     drawn = {"scope", *ITEMS, *(f"row_{r['code']}" for r in CHILD_ROWS), *(r["keys"][0] for r in ROWS + LOCALITY_ROWS)}
-    assert slots <= keys <= slots | drawn and len(keys) == 18
+    assert slots <= keys <= slots | drawn and len(keys) == 19

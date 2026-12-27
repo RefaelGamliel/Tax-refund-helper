@@ -38,7 +38,7 @@ def test_official_form_reads_current_year_column(official):
 def test_empty_current_year_cell_is_not_filled_from_previous_year(tmp_path):
     amounts = {"172/158": ("100,000", None), "042": (None, "888")}
     emp = process_file(make_official_106(str(tmp_path / "o.pdf"), BLANK, amounts=amounts)).parsed
-    assert "tax_withheld" not in emp.fields
+    assert emp.amount("tax_withheld") == 0
     assert any("042" in w for w in emp.warnings)
 
 
