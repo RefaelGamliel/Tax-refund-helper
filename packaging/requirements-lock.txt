@@ -1,4 +1,4 @@
-# Python 3.13, Windows. Check with: pip-audit --no-deps --disable-pip -r packaging/requirements-lock.txt
+# Python 3.14, Windows. Check with: pip-audit --no-deps --disable-pip -r packaging/requirements-lock.txt
 altgraph==0.17.5
 annotated-doc==0.0.7
 annotated-types==0.8.0

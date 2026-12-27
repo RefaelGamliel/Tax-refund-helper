@@ -1,1 +1,1 @@
-VERSION = "0.1.0"      # the same as in packaging/installer.iss
+VERSION = "0.1.2"      # the same as in packaging/installer.iss

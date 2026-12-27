@@ -10,6 +10,7 @@
 import datetime
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from .amounts import parse_amount
 from .credit_fields import localities
@@ -131,18 +132,73 @@ def _letters(text):
     return " ".join(re.findall(r"[א-ת]+", re.sub(r"['\"׳״]", "", text)))
 
 
-def _locality(rows) -> str:
-    """A name from the official list, printed near the word "יישוב" or "תושב"."""
-    near = [k for n, r in enumerate(rows) if re.search(r"י?ישוב|תושב", r["text"]) for k in range(n - 1, n + 2) if 0 <= k < len(rows)]
-    lines = [f" {_letters(rows[k]['text'])} " for k in dict.fromkeys(near)]
-    found = {name: sum(f" {_letters(name)} " in line for line in lines) for name in localities()
-             if _letters(name) and name not in FORM_WORDS}
-    found = {name: n for name, n in found.items() if n}
+def _single(text):
+    """A doubled yod or vav counts as one: שומרייה and שומריה."""
+    return re.sub(r"([יו])\1+", r"\1", text)
+
+
+def _bare(text):
+    """Without any yod and vav inside a word, for names that are written with or without them."""
+    return re.sub(r"(?<=[א-ת])[יו]+(?=[א-ת])", "", text)
+
+
+SPELLINGS = (str, _single, _bare)      # from the exact name to the loosest
+
+
+def _joined(row):
+    """The text of a line, where a name typed one letter to a box is one word again (without its own spaces)."""
+    out, spelled = [], False
+    for w in row["words"]:
+        single = re.fullmatch(r"[א-ת]", w["text"]) is not None
+        if single and spelled:
+            out[-1] += w["text"]
+        else:
+            out.append(w["text"])
+        spelled = single
+    return " ".join(out)
+
+
+@lru_cache(maxsize=1)
+def _locality_forms() -> dict:
+    """The official name -> how it may be printed: in full, or without the addition in parentheses."""
+    return {name: {f for f in (_letters(name), _letters(re.sub(r"\(.*?\)", " ", name))) if f} for name in localities() if name not in FORM_WORDS}
+
+
+def _named(lines, same=str) -> str:
+    """The one official name that is printed in these lines most often; empty when there is none, or no single one."""
+    lines = [f" {same(_letters(line))} " for line in lines]
+    found = {}
+    for name, forms in _locality_forms().items():
+        for form in map(same, forms):
+            n = sum(f" {form} " in line or f" {form.replace(' ', '')} " in line for line in lines)
+            if n and n >= found.get(name, (0, ""))[0]:
+                found[name] = (n, max(form, found.get(name, (0, ""))[1], key=len))
     # a short name inside a longer one (מעלה in מעלה אדומים) is the longer one
-    whole = [a for a in found if not any(a != b and f" {_letters(a)} " in f" {_letters(b)} " for b in found)]
-    best = max((found[a] for a in whole), default=0)
-    top = [a for a in whole if found[a] == best]
+    whole = [a for a in found if not any(found[a][1] != found[b][1] and f" {found[a][1]} " in f" {found[b][1]} " for b in found)]
+    best = max((found[a][0] for a in whole), default=0)
+    top = [a for a in whole if found[a][0] == best]
     return top[0] if len(top) == 1 else ""
+
+
+def _printed_forms(name, lines) -> list:
+    text = " ".join(f" {_bare(_letters(line))} " for line in lines)
+    forms = _locality_forms()[name]
+    return [f for f in forms if f" {_bare(f)} " in text or f" {_bare(f).replace(' ', '')} " in text] or [min(forms, key=len)]
+
+
+def _locality(rows) -> str:
+    """A name from the official list. First where the form states it: "תושב/ת ... מתאריך", and then the address,
+    after the house number. There a slightly different spelling is enough. Elsewhere only the exact name counts."""
+    texts = [_joined(r) for r in rows]
+    stated = [m.group(1) for t in texts if (m := re.search(r"תושב(?:/?ת)?(?![א-ת])(.*?)מתאריך", t))]
+    address = [re.split(r"\d", t)[-1] for t in texts if re.search(r"(?<![א-ת])(?:כתובת|מען)(?![א-ת])", t) and "זוג" not in t and re.search(r"\d", t)]
+    for lines in (stated, address):
+        # an exact short name (גשר) loses to a longer one in another spelling (גשר הזיו) that covers more of the line
+        names = [name for same in SPELLINGS if (name := _named(lines, same))]
+        if names:
+            return max(names, key=lambda name: max(len(_bare(f)) for f in _printed_forms(name, lines)))
+    near = [k for n, t in enumerate(texts) if re.search(r"י?ישוב|תושב", t) for k in range(n - 1, n + 2) if 0 <= k < len(rows)]
+    return _named([texts[k] for k in dict.fromkeys(near)])
 
 
 def _read_1312a(rows, text, doc):
@@ -159,6 +215,8 @@ def _read_1312a(rows, text, doc):
                     doc.details["locality_to"] = dates[-1].isoformat()
                 break
         break
+    if "locality_from" in doc.details and "locality" not in doc.details:
+        doc.warnings.append("שם היישוב לא נקרא מהאישור. צריך לבחור אותו ידנית מהרשימה.")
     if doc.details.get("locality_from", "")[5:] == "01-01":
         doc.warnings.append("האישור מתחיל ב-1 בינואר. אם גרתם ביישוב כבר לפני כן, כתבו את התאריך האמיתי, כי הוא משפיע על הזכאות.")
 

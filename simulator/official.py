@@ -191,6 +191,21 @@ def _launch(playwright):
     return playwright.chromium.launch(headless=False)
 
 
+def install_browser(*options):
+    """(ok, output). Runs Playwright's own downloader directly and not through Python, because
+    the installed app has no Python that could run "-m playwright"."""
+    import subprocess
+
+    from playwright._impl._driver import compute_driver_executable, get_driver_env
+    try:
+        proc = subprocess.run([*compute_driver_executable(), "install", "chromium", "--no-shell", *options],
+                              env=get_driver_env(), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as e:           # no driver, no permission, or the download took too long
+        return False, type(e).__name__
+    return proc.returncode == 0, proc.stdout + proc.stderr
+
+
 _state = {"thread": None, "stop": None, "status": "idle", "detail": "", "missing": [], "notes": [], "result": None}
 
 

@@ -10,10 +10,24 @@ import webbrowser
 # A fixed address: the browser keeps the user's saved work per address, port included
 HOST, PORT, SPARE_PORTS = "127.0.0.1", 13520, 10
 NAME = "כלי עזר להכנת טופס 135"
+RLM = "\u200f"       # at the end of a Hebrew line: without it the full stop moves to the wrong side
+ABOUT = ["החלון הזה מפעיל את הכלי, והדף של הכלי נפתח בדפדפן.", "אפשר למזער אותו, אבל לא לסגור כל עוד עובדים,",
+         "כי בלעדיו הדף מפסיק להגיב.", "הנתונים נשמרים בדפדפן, במחשב הזה בלבד."]
 
 
 def bundled(*parts):
     return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), *parts)
+
+
+def hide_consoles():
+    """This app has no console, so Windows opens a new one for a moment for every helper program that it runs
+    (the text recognition of each scan, for example). None of them has anything to show."""
+    import subprocess
+    start = subprocess.Popen.__init__
+
+    def quiet(self, *args, creationflags=0, **options):
+        start(self, *args, creationflags=creationflags | subprocess.CREATE_NO_WINDOW, **options)
+    subprocess.Popen.__init__ = quiet
 
 
 def prepare():
@@ -23,6 +37,9 @@ def prepare():
     if os.path.exists(ocr):
         os.environ["TESSERACT_PATH"] = ocr
         os.environ["TESSDATA_PREFIX"] = bundled("tesseract", "tessdata")
+    if getattr(sys, "frozen", False):   # a downloaded browser stays after an update, and is removed with the app
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = os.path.join(os.path.dirname(sys.executable), "browser")
+        hide_consoles()
 
 
 def ours(port) -> bool:
@@ -53,19 +70,25 @@ def start_server():
     raise RuntimeError("no free port")
 
 
-def window(url, server, port):
+def make_window(url):
     import tkinter as tk
     root = tk.Tk()
     root.title(NAME)
+    root.iconbitmap(bundled("webapp", "static", "icon.ico"))
     root.resizable(False, False)
     font = ("Segoe UI", 11)
     tk.Label(root, text=NAME, font=("Segoe UI", 13, "bold"), padx=30, pady=12).pack()
     tk.Label(root, font=font, justify="right", padx=30,
-             text="הכלי פועל, והדף שלו נפתח בדפדפן.\nהשאירו את החלון הזה פתוח כל עוד אתם עובדים.\nהנתונים נשמרים בדפדפן, במחשב הזה בלבד.").pack()
+             text="\n".join(line + RLM for line in ABOUT)).pack()
     row = tk.Frame(root, pady=16)
     row.pack()
     tk.Button(row, text="פתיחת הדף", font=font, padx=16, command=lambda: webbrowser.open(url)).pack(side="right", padx=6)
     tk.Button(row, text="סיום", font=font, padx=16, command=root.destroy).pack(side="right", padx=6)
+    return root
+
+
+def window(url, server):
+    root = make_window(url)
 
     def open_when_ready(tries=80):
         if server.started:
@@ -77,7 +100,7 @@ def window(url, server, port):
 
 
 def self_test(server, port) -> int:
-    """Used by the build: does the packaged app serve its page, read a scan and fill the form?"""
+    """Used by the build: does the packaged app show its window, serve its page, read a scan and fill the form?"""
     import io
     import json
     import time
@@ -92,6 +115,13 @@ def self_test(server, port) -> int:
         with urllib.request.urlopen(urllib.request.Request(base + path, data, {"Content-Type": kind} if data else {}), timeout=90) as r:
             return r.read()
     out = {"page": b"app.js" in call("/")}
+    try:
+        root = make_window(base)
+        root.update()
+        out["window"] = bool(root.winfo_ismapped()) and root.winfo_width() > 200
+        root.destroy()
+    except Exception as e:
+        out["window"] = type(e).__name__
     out["pdf"] = call("/api/form135", json.dumps({"year": 2020, "personal": {"first_name": "ישראל"}}).encode())[:4] == b"%PDF"
     from PIL import Image, ImageDraw, ImageFont
     from bidi.algorithm import get_display
@@ -133,6 +163,8 @@ def self_test(server, port) -> int:
             browser.close()
     except Exception as e:
         out["browser"] = type(e).__name__
+    from simulator.official import install_browser
+    out["browser_download"] = install_browser("--dry-run")[0]       # the downloader starts; nothing is downloaded
     with open(sys.argv[2], "w", encoding="utf-8") as f:
         json.dump(out, f)
     return 0 if all(v is True for v in out.values()) else 1
@@ -147,7 +179,7 @@ def main():
     if server is None:             # a second click on the icon
         webbrowser.open(url)
         return
-    window(url, server, port)
+    window(url, server)
     server.should_exit = True
 
 

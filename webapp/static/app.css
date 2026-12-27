@@ -327,3 +327,19 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 
 .report .report-part input { width: auto; flex: none; margin-top: 5px; }
 .report pre { max-height: 260px; overflow: auto; background: #f6f7f9; border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: .8rem; text-align: left; }
 .report-actions { display: flex; gap: 10px; }
+
+/* date fields: a plain field, and the native one behind the calendar button */
+.date-field { position: relative; display: inline-flex; align-items: center; width: 100%; max-width: 100%; }
+.date-field input[type="text"] { width: 100%; padding-left: 38px; }
+.date-field button { position: absolute; left: 6px; border: 0; background: none; cursor: pointer; font-size: 1rem; padding: 4px 6px; line-height: 1; border-radius: 6px; }
+.date-field button:hover { background: var(--primary-soft); }
+.date-field input[type="date"] { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; min-width: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.inline-field .date-field, .child-row .date-field, .credits td .date-field { width: 170px; }
+.inline-field .date-field input[type="text"], .child-row .date-field input[type="text"] { width: 100%; }
+
+@media (max-width: 720px) { .table.credits { display: block; overflow-x: auto; } }
+
+/* drawing a signature */
+#signPad { display: block; width: 100%; height: 240px; background: #fff; border: 2px dashed #c5cad3; border-radius: 12px; touch-action: none; cursor: crosshair; }
+.sign-dialog .err { color: var(--err); min-height: 1.4em; margin: 6px 0; }
+.sign-dialog .report-actions { flex-wrap: wrap; }

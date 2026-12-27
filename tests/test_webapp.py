@@ -129,7 +129,7 @@ def test_browser_never_keeps_an_old_page():
     page = client.get("/")
     assert page.headers["cache-control"] == "no-cache"
     scripts = re.findall(r'src="(/static/[\w.]+\?v=\d+)"', page.text)
-    assert len(scripts) == 4
+    assert len(scripts) == 6
     for url in scripts:
         r = client.get(url)
         assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"

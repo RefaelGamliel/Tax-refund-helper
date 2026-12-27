@@ -329,13 +329,10 @@ def install_playwright():
 
 @app.post("/api/simulator/install-browser")
 def install_browser():
-    """Downloads Playwright's Chromium, for computers without Google Chrome."""
-    import subprocess
-    if getattr(sys, "frozen", False):      # the installed app has no Python of its own to run this with
-        return {"ok": False}
-    proc = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
-                          capture_output=True, text=True, timeout=900)
-    return {"ok": proc.returncode == 0, "output": (proc.stdout + proc.stderr)[-1500:]}
+    """Downloads Playwright's Chromium, for computers without Google Chrome and Microsoft Edge."""
+    from simulator import official
+    ok, output = official.install_browser()
+    return {"ok": ok, "output": output[-1500:]}
 
 
 @app.get("/api/simulator/status")

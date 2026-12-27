@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>הכנת טופס 135 — בקשה להחזר מס</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/static/icon.ico">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -212,7 +212,7 @@
     <div class="card">
       <h2>הפקת טופס 135</h2>
       <h3>תאריך וחתימות</h3>
-      <p class="muted small">לא חובה. אפשר גם להדפיס ולחתום ביד. צלמו או סרקו חתימה בעט כהה על דף לבן, והרקע יוסר לבד. כל אחד מבני הזוג צריך לצרף את החתימה שלו בעצמו, אחרי שבדק את הטופס. החתימות נשמרות רק בדפדפן הזה, עם שאר הנתונים, ולא נשלחות לסימולטור.</p>
+      <p class="muted small">לא חובה. אפשר גם להדפיס ולחתום ביד. ציירו את החתימה כאן בעכבר, באצבע או בעט מגע, או צלמו חתימה בעט כהה על דף לבן, והרקע יוסר לבד. כל אחד מבני הזוג צריך לצרף את החתימה שלו בעצמו, אחרי שבדק את הטופס. החתימות נשמרות רק בדפדפן הזה, עם שאר הנתונים, ולא נשלחות לסימולטור.</p>
       <label class="inline-field">תאריך מילוי הטופס <input type="date" id="signDate"></label>
       <div class="signatures" id="signatures"></div>
       <ul class="notes" id="missing"></ul>
@@ -269,10 +269,24 @@
   </div>
   <p class="small" id="reportSaved" role="status" hidden>הקובץ נשמר בתיקיית ההורדות. אפשר לשלוח אותו למי שנתן לכם את הכלי. אל תצרפו את המסמך עצמו.</p>
 </dialog>
+<dialog class="report sign-dialog" id="signDialog" aria-labelledby="signTitle">
+  <h2 id="signTitle"></h2>
+  <p class="small muted">חותמים בתוך המסגרת, בעכבר, באצבע או בעט מגע. כדאי לחתום בגדול, והגודל יותאם לטופס.</p>
+  <canvas id="signPad" aria-label="מקום לציור החתימה"></canvas>
+  <div class="err small" id="signError" role="alert"></div>
+  <div class="report-actions">
+    <button type="button" class="btn primary" id="signSave" disabled>שמירת החתימה</button>
+    <button type="button" class="btn" id="signUndo" disabled>ביטול הקו האחרון</button>
+    <button type="button" class="btn" id="signClear" disabled>ניקוי</button>
+    <button type="button" class="btn" id="signCancel">סגירה</button>
+  </div>
+</dialog>
 <div class="toast" id="toast" hidden></div>
 <script src="/static/help.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/storage.js"></script>
 <script src="/static/report.js"></script>
+<script src="/static/dates.js"></script>
+<script src="/static/sign.js"></script>
 </body>
 </html>

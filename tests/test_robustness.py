@@ -235,3 +235,12 @@ def test_employee_name_and_anonymous_comparison(tmp_path):
     text = compare([a, b, a])
     assert [line.split("id ")[1][0] for line in text.splitlines()] == ["A", "B", "A"]
     assert "ישראל" not in text and "0000" not in text
+
+
+def test_report_hides_a_name_that_is_spelled_in_boxes():
+    import re
+    from orchestrator.diagnose import mask_row
+    assert not re.search("[א-ת]", "".join(mask(c) for c in "אבגדהוזחטיכלמנסעפצקרשתםןץףך"))
+    row = [{"text": t} for t in ("שם", "א", "ל", "אב", "ם", "7", "3")]
+    assert mask_row(row) == ["▒▒", "▒", "▒", "▒▒", "▒", "#", "#"]
+    assert mask_row([{"text": "שם"}, {"text": "המעסיק"}]) == ["שם", "המעסיק"]

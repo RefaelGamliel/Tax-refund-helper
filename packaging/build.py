@@ -34,10 +34,13 @@ def main():
     ap.add_argument("--tesseract", default=r"C:\Program Files\Tesseract-OCR")
     ap.add_argument("--dist", default=os.path.join(HERE, "dist"))
     args = ap.parse_args()
+    # PyInstaller silently leaves the window out when this Python cannot open one
+    import tkinter
+    tkinter.Tk().destroy()
     with tempfile.TemporaryDirectory() as work:
         command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", APP,
                    "--distpath", args.dist, "--workpath", os.path.join(work, "build"), "--specpath", work,
-                   "--paths", ROOT,
+                   "--paths", ROOT, "--icon", os.path.join(ROOT, "webapp", "static", "icon.ico"),
                    "--collect-data", "reportlab", "--collect-all", "playwright",
                    "--hidden-import", "simulator.official", "--hidden-import", "simulator.details", "--hidden-import", "simulator.result",
                    "--exclude-module", "pytest", "--exclude-module", "pdf2image"]

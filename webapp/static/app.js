@@ -371,7 +371,7 @@ async function sendDoc(doc, opts = {}) {
       doc.warnings = warnings;
     }
   } catch (err) {
-    const msg = err instanceof TypeError ? "אין חיבור לשרת. ודאו שהחלון של python -m webapp עדיין פתוח." : String(err.message || err);
+    const msg = err instanceof TypeError ? "אין חיבור לכלי. ודאו שהחלון הקטן שלו עדיין פתוח (או החלון של python -m webapp)." : String(err.message || err);
     Object.assign(doc, { status: "done", doc_type_he: "שגיאה", error: msg, error_code: "network" });
     console.error(err);
   }
@@ -383,7 +383,7 @@ async function sendDoc(doc, opts = {}) {
 
 // The open step again, after a document that was uploaded in it has been read
 function refreshStep() {
-  const focused = document.activeElement?.name;
+  const focused = document.activeElement?.name || document.activeElement?.dataset?.for;
   ({ 2: renderIncome, 3: renderDonations, 4: () => { renderChildren(); renderCredits(); renderBank(); }, 5: renderSummary })[state.step]?.();
   if (focused && !document.activeElement?.name) $(`#personalForm [name="${focused}"], .credits [name="${focused}"]`)?.focus();
 }
@@ -1649,21 +1649,26 @@ function renderSignatures() {
     card.className = "signature";
     card.innerHTML = `<div>${esc(title)}</div>${state.signatures[who] ? `<img src="${state.signatures[who]}" alt="${esc(title)}">` : ""}
       <input type="file" accept=".jpg,.jpeg,.png" hidden aria-label="${esc(title)}">
-      <button type="button" class="btn">${state.signatures[who] ? "החלפה" : "בחירת תמונה"}</button>
-      ${state.signatures[who] ? "" : '<span class="muted small">או גרירה לכאן</span>'}
+      <button type="button" class="btn">${state.signatures[who] ? "החלפה בתמונה" : "בחירת תמונה"}</button>
+      <button type="button" class="btn" data-draw>${state.signatures[who] ? "ציור מחדש" : "ציור חתימה"}</button>
+      ${state.signatures[who] ? "" : '<span class="muted small">או גרירת תמונה לכאן</span>'}
       ${state.signatures[who] ? '<button type="button" class="btn" data-show>צפייה</button> <button type="button" class="btn" data-remove>הסרה</button>' : ""}<div class="err small"></div>`;
     const input = $("input", card);
     $("button", card).onclick = () => input.click();
-    const read = async (image) => {
-      if (!image) return;
+    const send = async (image) => {
       const body = new FormData();
       body.append("file", image);
+      const res = await fetch("/api/signature", { method: "POST", body });
+      const r = await res.json();
+      if (!res.ok) throw new Error(typeof r.detail === "string" ? r.detail : "התמונה לא נקראה");
+      state.signatures[who] = r.image;
+      renderSignatures();
+    };
+    $("[data-draw]", card).onclick = () => openPad(title, send);
+    const read = async (image) => {
+      if (!image) return;
       try {
-        const res = await fetch("/api/signature", { method: "POST", body });
-        const r = await res.json();
-        if (!res.ok) throw new Error(typeof r.detail === "string" ? r.detail : "התמונה לא נקראה");
-        state.signatures[who] = r.image;
-        renderSignatures();
+        await send(image);
       } catch (err) {
         $(".err", card).textContent = err instanceof TypeError ? "אין חיבור לשרת" : err.message;
         input.value = "";
@@ -1800,11 +1805,16 @@ async function installPlaywright() {
   else simNote(`ההתקנה נכשלה. אפשר לנסות ידנית בטרמינל: <bdi class="file">"${esc(r.python)}" -m pip install playwright</bdi>`);
 }
 
+let browserTried = false;      // the download starts by itself only once
 async function installBrowser() {
-  simNote('<span class="spinner"></span> מוריד דפדפן... זה יכול לקחת כמה דקות.');
+  browserTried = true;
+  simNote('<span class="spinner"></span> לא נמצא במחשב Chrome או Edge, ולכן יורד עכשיו דפדפן מתאים. זה קורה רק פעם אחת, ויכול לקחת כמה דקות.');
   const r = await post("/api/simulator/install-browser");
   if (r.ok) { simNote("הדפדפן הותקן. פותח את הסימולטור..."); openSimulator(); }
-  else simNote("ההורדה נכשלה. אפשר להתקין את Google Chrome ולנסות שוב.");
+  else {
+    simNote("הורדת הדפדפן נכשלה. בדקו את החיבור לאינטרנט ונסו שוב, או התקינו את Google Chrome:");
+    $("#simNote").appendChild(actionButton("ניסיון נוסף", installBrowser));
+  }
 }
 
 async function pollSimulator() {
@@ -1835,7 +1845,9 @@ async function pollSimulator() {
   }
   if (r.status === "closed") return simNote("חלון הסימולטור נסגר.");
   if (r.status !== "error") return;
-  if (r.detail === "browser_missing") {
+  if (r.detail === "browser_missing" && !browserTried) {
+    installBrowser();
+  } else if (r.detail === "browser_missing") {
     simNote("לא נמצא במחשב דפדפן Chrome או Edge. אפשר להתקין את Google Chrome, או להוריד דפדפן מתאים בלחיצה:");
     $("#simNote").appendChild(actionButton("הורדת דפדפן", installBrowser));
   } else if (String(r.detail).includes("net::ERR_")) {

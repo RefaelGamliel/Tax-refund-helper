@@ -34,6 +34,39 @@ def test_official_1312a(tmp_path):
     assert any("1 בינואר" in w for w in doc.parsed.warnings)
 
 
+@pytest.mark.parametrize("printed, name", [("קריית שמונה", "קרית שמונה"), ("שומריה", "שומרייה"), ("אילת השחר", "איילת השחר"), ("פקיעין", "פקיעין (בוקייעה)"),
+                                           ("ש ו מ ר י ה", "שומרייה"), ("מ צ פ ה ר מ ו ן", "מצפה רמון"), ("כנרת", ""), ("תל אביב", "")])
+def test_1312a_locality_in_another_spelling_or_in_boxes(tmp_path, printed, name):
+    from form135_builder.credit_fields import localities
+    path = make_lines(str(tmp_path / "a.pdf"), ["אישור תושב לשנת 2020", "מועצה אזורית, מועצה מקומית", "כתובת מגורים: ה ר צ ל 12",
+                                               f"תושב/ת {printed} מתאריך 01/02/2020 עד תאריך 31/12/2020", "האישור ניתן לאחר בדיקה של הרשות"])
+    kind, details, doc = read(path)
+    assert kind == "form_1312a" and details["locality_from"] == "2020-02-01"
+    expected = next((n for n in localities() if n in (name, name.replace("קרית", "קריית"))), "") if name else ""
+    assert details.get("locality", "") == expected
+    assert any("שם היישוב לא נקרא" in w for w in doc.parsed.warnings) == (not name)
+
+
+def test_1312a_locality_from_the_address(tmp_path):
+    """The street may be named like a locality of the list, and what counts stands after the house number."""
+    path = make_lines(str(tmp_path / "a.pdf"), ["אישור תושב לשנת 2020", "כתובת מגורים: ג ל י ל 12 י ר ו ח ם", "כתובת מגורים בן/בת הזוג: ערד 3 ערד",
+                                               "מתאריך 01/02/2020 עד תאריך 31/12/2020", "רשות מקומית"])
+    assert read(path)[1]["locality"] == "ירוחם"
+
+
+def test_every_official_locality_is_read_in_any_spelling():
+    from form135_builder.support_parser import _letters, _locality, _locality_forms, _single
+
+    def row(text):
+        return {"words": [{"text": t} for t in text.split()]}
+    names = list(_locality_forms())
+    for change, least in ((str, len(names)), (_single, len(names)), (lambda n: " ".join(_letters(n).replace(" ", "")), len(names)),
+                          (lambda n: re.sub(r"\(.*?\)", "", n), len(names) - 4), (lambda n: re.sub("(?<=[א-ת])י(?=[א-ת])", "יי", n), len(names) - 5)):
+        read_as = {n: _locality([row(f"תושב/ת {change(n)} מתאריך 01/01/2020")]) for n in names}
+        assert {n: r for n, r in read_as.items() if r not in ("", n)} == {}
+        assert sum(r == n for n, r in read_as.items()) >= least
+
+
 def test_blank_forms_are_recognized_and_give_nothing():
     for name, kind in (("1312a", "form_1312a"), ("119", "studies")):
         got, details, doc = read(BLANK.format(name))

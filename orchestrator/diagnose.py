@@ -101,6 +101,8 @@ def mask_plain(token):
     if re.fullmatch(r"\*\d{4}|\d{4}\*", t):   # the public service number of a bank or an office
         return t
     core = t.strip(":;,.()\"'")
+    if len(core) == 1 and core.isalpha():     # one letter of a name or an address that was typed in separate boxes
+        return t.replace(core, "▒")
     if core in {"106", "135", "1301", "46", "47", "45א"}:
         return t
     if re.fullmatch("|".join(VENDOR_NAMES.values()), core):     # the payroll program is not a personal detail
@@ -116,6 +118,14 @@ def mask_plain(token):
         else:
             out.append(ch)
     return "".join(out)
+
+
+def mask_row(words):
+    """The words of a line. Beside single letters, a short word may be two boxes of a name that were read together."""
+    def letters(n):
+        return len(re.sub(r"[^א-ת]", "", words[n]["text"])) if 0 <= n < len(words) else 0
+    return [re.sub(r"[^\W\d_]", "▒", re.sub(r"\d", "#", w["text"])) if 0 < letters(n) <= 3 and 1 in (letters(n - 1), letters(n + 1)) else mask(w["text"])
+            for n, w in enumerate(words)]
 
 
 def mask_numbers(text):
@@ -168,6 +178,31 @@ def code_rows(pages):
                 shown = w["text"] if m.group(1) in KNOWN_CODES else mask_plain(w["text"])
                 out.append(f"half of a code at {w['bbox'][2]:.0f}, y={center_y(w):.0f}: {shown}")
     return "\n".join(out)
+
+
+def locality_details(pages):
+    """Where names from the official list of localities stand, and how close the other words are. Never the names."""
+    from difflib import SequenceMatcher
+
+    from form135_builder.credit_fields import localities
+    from form135_builder.id_appendix_parser import _rows
+    from form135_builder.support_parser import _letters
+    names = [n for n in (_letters(x) for x in localities()) if n]
+    out = []
+    for row in _rows(pages[0]):
+        line = f" {_letters(row['text'])} "
+        hits = [n for n in names if f" {n} " in line]
+        if hits:
+            out.append(f"locality names in line y={row['y']:.0f}: {len(hits)}, at " + ", ".join(
+                str(round(w["bbox"][2])) for w in row["words"] if any(_letters(w["text"]) and _letters(w["text"]) in n.split() for n in hits)))
+        if re.search("מתאריך|כתובת", row["text"]):
+            joined = "".join(w["text"] if len(w["text"]) == 1 else " " for w in row["words"])
+            for word in [_letters(w["text"]) for w in row["words"]] + _letters(joined).split():
+                if len(word) > 2 and word not in vocabulary():
+                    best = max(SequenceMatcher(None, word, n.replace(" ", "")).ratio() for n in names)
+                    out.append(f"  line y={row['y']:.0f}: a word of {len(word)} letters, closest name in the list {best:.2f}, "
+                               f"part of {sum(word in n.split() for n in names)} names")
+    return out
 
 
 def _lines(words):
@@ -256,6 +291,8 @@ def report(path, password=None, forced_type=None):
             p(f"  tax withheld: {'not read' if 'btl_tax' not in s.details else 'none' if s.details['btl_tax'] == '0' else 'found'}")
         for w in s.warnings:
             p(f"  warning: {w}")
+        if doc.doc_type == "form_1312a":
+            out += locality_details(doc.pages)
 
     for pg in doc.pages:
         for w in pg.get("words", []):
@@ -267,7 +304,7 @@ def report(path, password=None, forced_type=None):
         p(f"\n===== page {pg['page_num']}, width {pg.get('width') or 0:.0f} (words with x position, right to left) =====")
         for cy, ws in _lines(pg.get("words", [])):
             ws.sort(key=lambda w: -w["bbox"][2])
-            p(f"y={cy:6.1f} | " + "  ".join(f"{w['bbox'][2]:.0f}:{mask(w['text'])}" for w in ws))
+            p(f"y={cy:6.1f} | " + "  ".join(f"{w['bbox'][2]:.0f}:{t}" for w, t in zip(ws, mask_row(ws))))
     return "\n".join(out)
 
 

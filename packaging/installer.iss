@@ -2,7 +2,7 @@
 #define App "Tofes135"
 #define AppName "כלי עזר להכנת טופס 135"
 #ifndef Version
-  #define Version "0.1.0"
+  #define Version "0.1.2"
 #endif
 
 [Setup]
@@ -20,6 +20,8 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName={#AppName}
+UninstallDisplayIcon={app}\{#App}.exe
+SetupIconFile=..\webapp\static\icon.ico
 
 [Languages]
 Name: "hebrew"; MessagesFile: "compiler:Languages\Hebrew.isl"
@@ -29,6 +31,9 @@ Source: "dist\{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\browser"
 
 [Icons]
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#App}.exe"
