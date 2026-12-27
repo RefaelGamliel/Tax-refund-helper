@@ -89,3 +89,49 @@ def test_route(tmp_path):
 def test_version_is_the_installers():
     with open("packaging/installer.iss", encoding="utf-8") as f:
         assert f'#define Version "{VERSION}"' in f.read()
+
+
+class _Answer:
+    status = 200
+
+    def __init__(self, url, page):
+        self.url, self.page = url, page
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.page.encode()
+
+
+def test_sending_only_what_was_shown(monkeypatch):
+    from urllib.parse import parse_qs
+
+    from orchestrator import report_sender as rs
+    sent = []
+
+    def urlopen(request, timeout):
+        sent.append((request.full_url, parse_qs(request.data.decode())))
+        return _Answer(rs.FORM + "/formResponse", "FB_PUBLIC_LOAD_DATA_ thanks")
+    monkeypatch.setattr(rs.urllib.request, "urlopen", urlopen)
+    r = client.post("/api/report/send", json={"text": "== basic ==", "note": "הזהות 000000026 או 050-1234567, בקוד 042", "reply_to": ""})
+    assert r.json() == {"ok": True}
+    assert sent == [(rs.FORM + "/formResponse", {rs.TEXT: ["user's words:\nהזהות # או #, בקוד 042\n\n== basic =="]})]
+    assert client.post("/api/report/send", json={"text": ""}).status_code == 422
+
+
+@pytest.mark.parametrize("answer", ["questions", "closed", "offline"])
+def test_a_report_that_did_not_arrive_is_not_called_sent(monkeypatch, answer):
+    from orchestrator import report_sender as rs
+
+    def urlopen(request, timeout):
+        if answer == "offline":
+            raise OSError("no connection")
+        if answer == "closed":
+            return _Answer(rs.FORM + "/closedform", "FB_PUBLIC_LOAD_DATA_")
+        return _Answer(rs.FORM + "/formResponse", "FB_PUBLIC_LOAD_DATA_ [1169247812]")
+    monkeypatch.setattr(rs.urllib.request, "urlopen", urlopen)
+    assert client.post("/api/report/send", json={"text": "x"}).json() == {"ok": False}

@@ -88,3 +88,16 @@ def test_window_text_keeps_its_full_stops_in_place():
     root.destroy()
     lines = [line for t in texts for line in t.split("\n") if line.rstrip("\u200f").endswith((".", ","))]
     assert len(lines) >= 4 and all(line.endswith("\u200f") for line in lines)
+
+
+def test_licences_of_the_packages_are_collected(tmp_path):
+    spec = importlib.util.spec_from_file_location("build", "packaging/build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    (tmp_path / "ocr" / "doc").mkdir(parents=True)
+    (tmp_path / "ocr" / "doc" / "LICENSE").write_text("x")
+    if not (sys.platform == "win32"):
+        pytest.skip("Python's own licence file is elsewhere")
+    build.license_files(str(tmp_path / "out"), str(tmp_path / "ocr"))
+    folders = [d for d in (tmp_path / "out").iterdir() if d.is_dir()]
+    assert {"fastapi", "pdfplumber", "python", "tesseract"} <= {d.name for d in folders} and all(any(d.iterdir()) for d in folders)

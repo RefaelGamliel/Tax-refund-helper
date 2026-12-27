@@ -247,7 +247,7 @@
   </section>
 </main>
 
-<footer>הכלי הוא עזר בלבד ואינו מהווה ייעוץ מס. יש לבדוק את כל הנתונים לפני ההגשה.</footer>
+<footer>הכלי הוא עזר בלבד ואינו ייעוץ מס, ואינו של רשות המסים. הוא ניתן כמו שהוא, בלי שום אחריות של מי שיצר או מפיץ אותו, ככל שהחוק מתיר. הבדיקה של כל הנתונים וההגשה בזמן הן באחריות המגיש. מותר להשתמש ולהפיץ בחינם, ואסור למכור. <a href="https://docs.google.com/forms/d/e/1FAIpQLSfon2HjndjAJbVZVU3vGuXLH0e3Z5dOuC8qWTfPZIQW31_WbQ/viewform" target="_blank" rel="noopener noreferrer">לפניות ולדיווח על בעיות</a></footer>
 <dialog class="viewer" id="viewer" aria-labelledby="viewerName">
   <header title="אפשר לגרור את החלון מכאן"><span id="viewerName"></span><button type="button" class="btn" id="viewerDock">הצמדה לצד</button><button type="button" class="btn" id="viewerOut" title="חלון שאפשר להעביר למסך אחר">פתיחה בחלון נפרד</button><button type="button" class="btn" id="viewerClose">סגירה</button></header>
   <div id="viewerBody"></div>
@@ -255,19 +255,24 @@
 </dialog>
 <dialog class="report" id="report" aria-labelledby="reportTitle">
   <h2 id="reportTitle">דיווח על בעיה בזיהוי מסמך</h2>
-  <p>הדיווח עוזר לתקן את הזיהוי בגרסאות הבאות. הוא מתאר איך המסמך בנוי, <b>בלי שמות, מספרים אישיים או סכומים</b>, ובלי המסמך עצמו. שום דבר לא נשלח לבד: הדיווח נשמר כקובץ במחשב, ואתם מחליטים אם לשלוח אותו.</p>
+  <p>הדיווח עוזר לתקן את הזיהוי בגרסאות הבאות. הוא מתאר איך המסמך בנוי, <b>בלי שמות, מספרים אישיים או סכומים</b>, ובלי המסמך עצמו. שום דבר לא נשלח לפני שתלחצו על "שליחת הדיווח".</p>
   <h3>1. מה לא זוהה נכון?</h3>
   <div id="reportWrong" class="report-wrong"></div>
   <h3>2. מה לשתף?</h3>
   <div id="reportParts"></div>
-  <h3>3. זה מה שיהיה בקובץ</h3>
+  <h3>3. זה מה שיישלח</h3>
   <p class="small muted">כל מילה שהיא לא ניסוח קבוע של הטופס מוצגת כ-▒, וכל מספר שהוא לא קוד או שנת המס מוצג כ-#. כדאי לעבור על זה לפני ששולחים.</p>
   <pre id="reportText" dir="ltr" tabindex="0" aria-label="תוכן הדיווח"></pre>
+  <h3>4. רוצים להוסיף משהו במילים? (לא חובה)</h3>
+  <textarea id="reportNote" rows="2" maxlength="3000" aria-label="תיאור הבעיה" placeholder="לדוגמה: הסכום של קוד 042 לא נקרא. בלי שמות, מספרי זהות או סכומים"></textarea>
+  <label class="report-reply"><span>מייל לתשובה, רק אם תרצו שנחזור אליכם. בלי זה הדיווח אנונימי</span><input id="reportReply" type="email" dir="ltr" maxlength="200" placeholder="name@example.com"></label>
   <div class="report-actions">
-    <button type="button" class="btn primary" id="reportSave" disabled>שמירת קובץ הדיווח</button>
+    <button type="button" class="btn primary" id="reportSend" disabled>שליחת הדיווח</button>
+    <button type="button" class="btn" id="reportSave" disabled>שמירה כקובץ</button>
     <button type="button" class="btn" id="reportClose">סגירה</button>
   </div>
-  <p class="small" id="reportSaved" role="status" hidden>הקובץ נשמר בתיקיית ההורדות. אפשר לשלוח אותו למי שנתן לכם את הכלי. אל תצרפו את המסמך עצמו.</p>
+  <p id="reportStatus" role="status"></p>
+  <p class="small muted">הדיווח נשלח דרך Google Forms, בלי חשבון ובלי התחברות. מי שקורא אותו לא רואה מי שלח, אבל Google, כמו כל אתר, רואה את כתובת ה-IP שלכם.</p>
 </dialog>
 <dialog class="report sign-dialog" id="signDialog" aria-labelledby="signTitle">
   <h2 id="signTitle"></h2>

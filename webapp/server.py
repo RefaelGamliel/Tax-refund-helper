@@ -11,7 +11,7 @@ from typing import Literal, Optional
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from form135_builder.amount_fields import GROUPS as AMOUNT_GROUPS
 from form135_builder.checkboxes import GROUPS as CHECKBOX_GROUPS, applicable_checks
@@ -146,7 +146,7 @@ async def documents(files: list[UploadFile] = File(...), password: str = Form(""
 @app.post("/api/report")
 def problem_report(file: UploadFile = File(...), password: str = Form(""), doc_type: str = Form(""), private: list[str] = Form([])):
     """The parts of an anonymous report about a document that was not read well. The page shows them, the user chooses what
-    to keep, and saves a file. Nothing is sent from here. private: what the user typed, to be hidden."""
+    to keep, and sends or saves it. Nothing is sent from here. private: what the user typed, to be hidden."""
     ext = os.path.splitext(file.filename or "")[1].lower()
     content = file.file.read(MAX_DOCUMENT + 1)
     if ext not in ALLOWED_EXT or len(content) > MAX_DOCUMENT:
@@ -161,6 +161,20 @@ def problem_report(file: UploadFile = File(...), password: str = Form(""), doc_t
         raise HTTPException(422, f"הכנת הדיווח נכשלה ({type(e).__name__})") from e
     finally:
         os.unlink(path)
+
+
+class ReportIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2_000_000)
+    note: str = Field("", max_length=3000)
+    reply_to: str = Field("", max_length=200)
+
+
+@app.post("/api/report/send")
+def send_problem_report(req: ReportIn):
+    """Sends the report exactly as the page showed it. Called only from the "send" button."""
+    from orchestrator import report_sender
+    note = report_sender.clean_note(req.note)
+    return {"ok": report_sender.send((f"user's words:\n{note}\n\n" if note else "") + req.text, req.reply_to.strip())}
 
 
 # ---- calculation requests --------------------------------------------------------

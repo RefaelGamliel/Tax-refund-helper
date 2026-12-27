@@ -21,6 +21,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#App}.exe
+LicenseFile=terms.txt
 SetupIconFile=..\webapp\static\icon.ico
 
 [Languages]

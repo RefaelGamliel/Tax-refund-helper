@@ -1,5 +1,5 @@
 // An anonymous report about a document that was not read well. The server prepares its parts from the document,
-// the user chooses which of them to keep, sees exactly what is in the file, and saves it. Nothing is sent.
+// the user chooses which of them to keep, sees exactly what is in it, and sends it with a click or saves it as a file.
 const report = { doc: null, parts: [], shared: new Set() };
 const REPORT_ALWAYS = "basic";                    // without it there is nothing to report
 const REPORT_FIRST = ["basic", "structure", "scan"];      // the most detailed part is added only when the user chooses it
@@ -26,8 +26,8 @@ function reportText() {
 
 function showReport() {
   $("#reportText").textContent = report.parts.length ? reportText() : "";
-  $("#reportSave").disabled = !report.parts.length;
-  $("#reportSaved").hidden = true;
+  $("#reportSave").disabled = $("#reportSend").disabled = !report.parts.length;
+  $("#reportStatus").textContent = "";
 }
 
 async function openReport(doc) {
@@ -36,6 +36,7 @@ async function openReport(doc) {
   $("#reportWrong").innerHTML = [...REPORT_GENERAL, ...fields].map(([key, he]) => `<label>${esc(he)}
     <select data-key="${key}"><option value="">תקין</option><option value="missing">חסר</option><option value="wrong">שגוי</option></select></label>`).join("");
   $("#reportParts").innerHTML = '<p class="muted"><span class="spinner"></span> מכין את הדיווח. במסמך סרוק זה יכול לקחת כחצי דקה.</p>';
+  $("#reportNote").value = $("#reportReply").value = "";
   showReport();
   $("#report").showModal();
   const body = new FormData();
@@ -73,7 +74,21 @@ $("#reportSave").onclick = () => {
   a.download = "tofes135-report.txt";       // not the document's name, which often holds a person's name
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  $("#reportSaved").hidden = false;
+  $("#reportStatus").textContent = "הקובץ נשמר בתיקיית ההורדות.";
+};
+$("#reportSend").onclick = async () => {
+  const [button, status, doc] = [$("#reportSend"), $("#reportStatus"), report.doc];
+  button.disabled = true;
+  status.innerHTML = '<span class="spinner"></span> שולח...';
+  let ok = false;
+  try {
+    const res = await fetch("/api/report/send", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: $("#reportText").textContent, note: $("#reportNote").value, reply_to: $("#reportReply").value }) });
+    ok = res.ok && (await res.json()).ok;
+  } catch { /* told below */ }
+  if (report.doc !== doc) return;
+  button.disabled = ok;                     // the same report is not sent twice
+  status.textContent = ok ? "הדיווח נשלח. תודה!" : "השליחה לא הצליחה. בדקו את החיבור לאינטרנט ונסו שוב, או שמרו את הדיווח כקובץ.";
 };
 $("#reportClose").onclick = () => $("#report").close();
 $("#report").onclose = () => Object.assign(report, { doc: null, parts: [] });

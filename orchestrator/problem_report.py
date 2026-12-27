@@ -7,7 +7,8 @@
 #   - places are parts of the page in percent, two digits at most, so they cannot be mistaken for amounts or hide one
 #   - words the user typed (names, address, employers) are hidden even when they look like form wording
 #
-# The report comes in parts, and the user chooses which of them to share. Nothing is sent from here.
+# The report comes in parts, and the user chooses which of them to share. It is sent only when
+# the user asks, by report_sender.py.
 import os
 import re
 
