@@ -64,7 +64,7 @@ def receipt_json(r: DonationReceipt):
             "tax_year": r.tax_year, "institution_number": r.institution_number, "institution_name": r.institution_name,
             "section_46": r.section_46_mentioned,
             "name_lines": r.name_lines, "id_hints": r.id_hints,   # for this computer's page only, to find the donor
-            "confidence": r.confidence, "warnings": r.warnings}
+            "confidence": r.confidence, "warnings": r.warnings, "pages": r.pages}
 
 
 @app.get("/api/meta")
@@ -109,7 +109,7 @@ async def documents(files: list[UploadFile] = File(...), password: str = Form(""
         if doc.doc_type == dc.FORM_106 and doc.parsed:
             item["employer"] = employer_json(doc.parsed)
         elif doc.doc_type == dc.DONATION_RECEIPT and doc.parsed:
-            item["receipt"] = receipt_json(doc.parsed)
+            item["receipts"] = [receipt_json(r) for r in doc.receipts]
         elif doc.doc_type == dc.PAYSLIP:      # not read yet, only told apart by its holder
             tax_file, employee_id = GenericForm106Parser().extract_ids(doc.pages)
             item["payslip"] = {"employee_id": employee_id, "tax_year": GenericForm106Parser().extract_year(doc.pages),

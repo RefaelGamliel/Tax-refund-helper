@@ -10,6 +10,7 @@ const state = {
   step: 1,
   docs: [],        // {id, name, status, doc_type_he, error, warnings}
   employers: [],   // {id, docId, source_file, employer_name, employer_tax_file, employee_id, tax_year, issuer_he, fields, found, warnings}
+  renamed: Object.create(null),   // institution number, or the name as read -> the name the user corrected
   receipts: [],    // {id, docId, source_file, institution_number, date, amount, include}
   year: null,
   yearTouched: false,
@@ -199,10 +200,13 @@ async function sendDoc(doc, opts = {}) {
         doc.warnings = ["לא נמצא אף סכום בטופס. אפשר להזין את הסכומים ידנית בשלב הבא, ולשלוח לנו דוח אבחון (ראו README)."];
       }
       prefillId(e.employee_id);
-    } else if (item.receipt) {
-      const r = item.receipt;
-      state.receipts.push({ id: nextId++, docId: doc.id, ...r, owner: "", include: true });
-      doc.warnings = r.warnings;
+    } else if (item.receipts) {
+      for (const r of item.receipts) {
+        const known = r.institution_number && state.renamed[r.institution_number];
+        state.receipts.push({ id: nextId++, docId: doc.id, ...r, read_name: r.institution_name, institution_name: known || state.renamed[r.institution_name] || r.institution_name, owner: "", include: true });
+        // a file of many receipts says beside each warning which one it is about
+        doc.warnings.push(...r.warnings.map((w) => (item.receipts.length > 1 ? `${pagesOf(r)}: ${w}` : w)));
+      }
     } else if (item.payslip) {
       doc.payslip = { owner: "", ...item.payslip };
     } else if (item.id_appendix) {
@@ -498,23 +502,29 @@ function removeDoc(id) {
   renderDocs();
 }
 
+const pagesOf = (r) => (r.pages?.length > 1 ? `עמודים ${r.pages[0]}–${r.pages.at(-1)}` : r.pages?.length ? `עמוד ${r.pages[0]}` : "");
+const receiptSummary = (r) => [r.institution_name ? `תרומה ל${r.institution_name}` : "שם המוסד לא זוהה", r.amount ? `סכום ${fmt(r.amount)}` : "", r.date].filter(Boolean).join(" · ");
+
 // Built when shown, so a name the user corrects later appears here too
 function docSummary(d) {
-  const r = state.receipts.find((x) => x.docId === d.id);
-  if (r) return [r.institution_name ? `תרומה ל${r.institution_name}` : "שם המוסד לא זוהה", r.amount ? `סכום ${fmt(r.amount)}` : "", r.date].filter(Boolean).join(" · ");
+  const own = state.receipts.filter((x) => x.docId === d.id);
+  if (own.length > 1) return `${own.length} קבלות בקובץ, סך הכול ${fmt(own.reduce((sum, r) => sum + (r.amount || 0), 0))}`;
+  if (own.length) return receiptSummary(own[0]);
   const e = state.employers.find((x) => x.docId === d.id);
   if (e) return `${e.employer_name || "שם המעסיק לא זוהה"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
   if (d.payslip) return `${d.payslip.employer_name || "שם המעסיק לא זוהה"}${d.payslip.tax_year ? ` · שנת ${d.payslip.tax_year}` : ""}`;
   return d.summary;
 }
 
+const receiptOwnerNote = (r) => {
+  const { owner, by } = receiptOwner(r);
+  return by === "both" ? ` · על שם שניכם, נרשמת אצל ${firstName.filer() || "בן הזוג הרשום"}`
+    : owner ? ` · ${donorLabel(owner)}` : " · עוד לא ידוע על שם מי הקבלה";
+};
+
 function docOwner(d) {
-  const receipt = state.receipts.find((r) => r.docId === d.id);
-  if (receipt) {
-    const { owner, by } = receiptOwner(receipt);
-    return by === "both" ? ` · על שם שניכם, נרשמת אצל ${firstName.filer() || "בן הזוג הרשום"}`
-      : owner ? ` · ${donorLabel(owner)}` : " · עוד לא ידוע על שם מי הקבלה";
-  }
+  const own = state.receipts.filter((r) => r.docId === d.id);
+  if (own.length) return own.length === 1 ? receiptOwnerNote(own[0]) : "";
   const emp = state.employers.find((e) => e.docId === d.id);
   if (!emp) return "";
   const { owner } = ownerOf(emp);
@@ -573,6 +583,12 @@ function ownerAreas(group, docs) {
   });
 }
 
+// The receipts of a file that holds several
+function receiptList(d) {
+  const own = state.receipts.filter((r) => r.docId === d.id);
+  return own.length < 2 ? "" : `<ul class="small receipt-list">${own.map((r) => `<li>${esc(`${pagesOf(r)}: ${receiptSummary(r)}${receiptOwnerNote(r)}`)}</li>`).join("")}</ul>`;
+}
+
 function docItems(docs) {
   const ul = document.createElement("ul");
   ul.className = "doclist";
@@ -589,6 +605,7 @@ function docItems(docs) {
       <div class="info">
         <div>${file(d.name)} &nbsp; ${badge}${viewButton(d.id)}</div>
         ${docSummary(d) ? `<div class="muted small doc-summary">${esc(docSummary(d) + docOwner(d))}</div>` : ""}
+        ${receiptList(d)}
         ${d.error ? `<div class="small" style="color:var(--err)">${esc(d.error)}</div>` : ""}
         ${d.warnings?.length ? `<ul class="warnings">${d.warnings.map((w) => `<li>⚠️ ${esc(w)}</li>`).join("")}</ul>` : ""}
       </div>`;
@@ -788,12 +805,13 @@ function renderDonations() {
     cell(inc, "check");
     if (r.docId) {
       const span = document.createElement("span");
-      span.innerHTML = file(r.source_file) + viewButton(r.docId);
+      span.innerHTML = file(r.source_file) + (state.receipts.some((x) => x !== r && x.docId === r.docId) ? ` <span class="muted small">${esc(pagesOf(r))}</span>` : "") + viewButton(r.docId);
       const name = document.createElement("input");
       name.placeholder = "שם המוסד לא זוהה";
       name.setAttribute("aria-label", `שם המוסד בקבלה ${r.source_file}`);
       name.value = r.institution_name || "";
       name.oninput = () => (r.institution_name = name.value.trim());
+      name.onchange = () => { if (renameInstitution(r)) renderDonations(); };
       const box = document.createElement("div");
       box.append(name, span);
       cell(box);
@@ -839,13 +857,23 @@ function renderDonations() {
     del.className = "icon-btn"; del.textContent = "✕"; del.title = "הסרה";
     del.onclick = () => {
       state.receipts = state.receipts.filter((x) => x !== r);
-      if (r.docId) removeDoc(r.docId);
+      if (r.docId && !state.receipts.some((x) => x.docId === r.docId)) removeDoc(r.docId);
       renderDonations();
     };
     cell(del);
     tbody.append(tr);
   }
   refreshCalc();
+}
+
+// A corrected name holds for every receipt of the same institution, also for ones uploaded later
+function renameInstitution(r) {
+  const key = r.institution_number || r.read_name;
+  if (!key || !r.institution_name) return false;
+  state.renamed[key] = r.institution_name;
+  const same = state.receipts.filter((x) => x !== r && x.docId && (x.institution_number || x.read_name) === key && x.institution_name !== r.institution_name);
+  for (const x of same) x.institution_name = r.institution_name;
+  return same.length > 0;
 }
 
 function addReceipt(render = true) {

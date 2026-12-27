@@ -13,6 +13,7 @@ import re
 import sys
 from functools import lru_cache
 
+from form135_builder import registry
 from form135_builder.codes import CODE_TO_KEY
 from form135_builder.form_106_parser import israeli_id_valid
 from orchestrator import document_classifier as dc
@@ -139,18 +140,24 @@ def report(path, password=None, forced_type=None):
 
     if doc.doc_type == dc.DONATION_RECEIPT and doc.parsed is not None:   # shapes and counts, never the values
         from form135_builder.amounts import parse_amount
-        r = doc.parsed
-        texts = [w["text"].strip(":;()") for pg in doc.pages for w in pg.get("words", [])]
-        money = [parse_amount(t) for t in texts if re.fullmatch(r"[\d,]+\.\d\d", t)]
-        dates = [t for t in texts if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", t)]
-        p(f"receipt: amount {mask(str(r.amount))} (confidence {r.confidence}), printed as money {money.count(r.amount)} "
-          f"of {len(money)} times, larger ones: {sum(bool(m and r.amount and m > r.amount) for m in money)}")
-        p(f"  year {r.tax_year}, dates printed: {len(dates)}, different: {len(set(dates))}, years: {sorted({t[-4:] for t in dates})}")
-        p(f"  institution number found: {bool(r.institution_number)}, starts with 58: {r.institution_number.startswith('58')}, "
-          f"section 46: {r.section_46_mentioned}, other possible ids: {len(r.id_hints)}, "
-          f"institution name: {mask_label(r.institution_name) or '-'}")
-        for w in r.warnings:
-            p(f"  warning: {mask_numbers(w)}")
+        if len(doc.receipts) > 1:
+            p(f"receipts in this file: {len(doc.receipts)}")
+        for r in doc.receipts or [doc.parsed]:
+            pages = [pg for pg in doc.pages if not r.pages or pg["page_num"] in r.pages]
+            texts = [w["text"].strip(":;()") for pg in pages for w in pg.get("words", [])]
+            money = [parse_amount(t) for t in texts if re.fullmatch(r"₪?[\d,]+\.\d\d", t)]
+            dates = [t for t in texts if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", t)]
+            if r.pages:
+                p(f" receipt on pages {r.pages}")
+            p(f"receipt: amount {mask(str(r.amount))} (confidence {r.confidence}), printed as money {money.count(r.amount)} "
+              f"of {len(money)} times, larger ones: {sum(bool(m and r.amount and m > r.amount) for m in money)}")
+            p(f"  year {r.tax_year}, dates printed: {len(dates)}, different: {len(set(dates))}, years: {sorted({t[-4:] for t in dates})}")
+            p(f"  institution number found: {bool(r.institution_number)}, starts with 58: {r.institution_number.startswith('58')}, "
+              f"section 46: {r.section_46_mentioned}, other possible ids: {len(r.id_hints)}, "
+              f"institution name: {mask_label(r.institution_name) or '-'}")
+            p(f"  name source: {r.name_source or '-'}, in the official registry: {registry.is_official(r.institution_name)}")
+            for w in r.warnings:
+                p(f"  warning: {mask_numbers(w)}")
 
     if doc.doc_type == dc.ID_APPENDIX and doc.parsed is not None:   # which details were found, never their values
         a = doc.parsed

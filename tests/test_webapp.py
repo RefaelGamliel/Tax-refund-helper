@@ -21,7 +21,7 @@ def test_full_flow(tmp_path):
         docs = client.post("/api/documents", files=[("files", ("106.pdf", a, "application/pdf")),
                                                     ("files", ("r.pdf", b, "application/pdf"))]).json()
     emp = docs[0]["employer"]
-    receipt = docs[1]["receipt"]
+    receipt = docs[1]["receipts"][0]
     assert emp["issuer_he"] == "חילן" and emp["fields"]["taxable_income"]["value"] == 185432
     body = {
         "year": 2024,
@@ -83,7 +83,7 @@ def test_simulator_gets_each_spouses_income_in_its_own_code(monkeypatch):
 def test_receipt_offers_the_text_that_names_the_donor(tmp_path):
     path = make_donation_receipt(str(tmp_path / "r.pdf"), donor="התקבל מאת: ישראל ושרה ישראלי ת.ז. 000000026")
     with open(path, "rb") as f:
-        r = client.post("/api/documents", files=[("files", ("r.pdf", f, "application/pdf"))]).json()[0]["receipt"]
+        r = client.post("/api/documents", files=[("files", ("r.pdf", f, "application/pdf"))]).json()[0]["receipts"][0]
     assert any("ישראל ושרה ישראלי" in line for line in r["name_lines"])
     assert r["id_hints"] == ["000000026"]        # not the institution's number
 

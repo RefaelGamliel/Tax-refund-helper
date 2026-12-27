@@ -4,6 +4,8 @@
 import re
 from collections import Counter
 
+from . import registry
+
 HEB_WORD = re.compile(r"[א-ת][א-ת\"'׳״.-]*")
 
 # How names of institutions begin
@@ -67,7 +69,7 @@ def _after_label(lines, label):
     return ""
 
 
-def _starting_with(lines, starts):
+def _starting_with(lines, starts, least=1):
     """The name repeated most. Receipts print it in the header, the text and the signature."""
     found = []
     for line in lines:
@@ -79,6 +81,8 @@ def _starting_with(lines, starts):
         return ""
     best, count = Counter(tuple(w[:2]) for w in found).most_common(1)[0]
     same = [w for w in found if tuple(w[:2]) == best]
+    if count < least:
+        return ""
     if count == 1:
         return " ".join(same[0][:4])
     name = list(best)
@@ -89,18 +93,49 @@ def _starting_with(lines, starts):
     return " ".join(name)
 
 
-def institution_name(pages, number="") -> str:
-    lines = text_lines(pages)
-    name = _after_label(lines, r"שם ה(?:מוסד|עמותה|ארגון)(?: הציבורי)?") or _starting_with(lines, INSTITUTION_STARTS)
-    if name or not number:
-        return name
-    for line in lines:      # "<name> ע.ר. 58xxxxxxx"
-        before = re.split(r"\(?(?:ע\.?\"?ר\.?|ח\.?\"?פ\.?)?\s*:?\s*" + number, line)
-        if len(before) > 1 and before[0].strip():
+def _beside_number(lines, number):
+    """"<name> ע.ר. 58xxxxxxx", or the name on the line above: "לכבוד: <name>"."""
+    printed = r"-?".join(number)
+    for i, line in enumerate(lines):
+        before = re.split(r"\(?(?:ע\.?\"?ר\.?|ח\.?\"?פ\.?)?\s*[:-]?\s*" + printed, line)
+        if len(before) < 2:
+            continue
+        if before[0].strip():
             name = clean_name(before[0])
             if len(name.split()) >= 2 and name == " ".join(before[0].split()):   # nothing was cut off
                 return name
+        if i and len(before[0].split()) <= 1:
+            above = re.sub(r"^\s*[^\s:]+\s*:", "", lines[i - 1])
+            name = clean_name(above)
+            if len(name.split()) >= 2:
+                return name
     return ""
+
+
+def _quoted(lines):
+    """A name in quotation marks beside the phone numbers, as on printed letterheads."""
+    for line in lines:
+        m = re.search(r"(?:^|\s)[\"״]([א-ת][^\"״\d]*\s[^\"״\d]*[א-ת])[\"״](?=\s|$)(.*)", line)
+        if m and (re.search(r"\d-\d", m.group(2)) or registry.is_official(m.group(1))):
+            return " ".join(m.group(1).split())
+    return ""
+
+
+def find_institution(pages, number="") -> tuple:
+    """(name, how it was found). The official name by number comes before anything read from the page."""
+    if registry.official_name(number):
+        return registry.official_name(number), "registry"
+    lines = text_lines(pages)
+    ways = [("label", lambda: _after_label(lines, r"שם ה(?:מוסד|עמותה|ארגון)(?: הציבורי)?")),
+            ("repeated", lambda: _starting_with(lines, INSTITUTION_STARTS, least=2)),
+            ("number", lambda: _beside_number(lines, number) if number else ""),
+            ("quoted", lambda: _quoted(lines)),
+            ("start", lambda: _starting_with(lines, INSTITUTION_STARTS))]
+    return next(((name, how) for how, find in ways if (name := find())), ("", ""))
+
+
+def institution_name(pages, number="") -> str:
+    return find_institution(pages, number)[0]
 
 
 def company_name(pages) -> str:

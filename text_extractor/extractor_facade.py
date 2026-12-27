@@ -16,7 +16,8 @@ def _is_empty(pages):
 
 def _is_garbled(pages):
     text = "\n".join(p.get("full_text") or "" for p in pages)
-    return garbled_ratio(text) > 0.2 or scrambled_ratio(text) > 0.2
+    return garbled_ratio(text) > 0.2 or scrambled_ratio(text) > (
+        0.04 if all(p.get("scan") for p in pages) else 0.1)   # text a scanner added under its picture is less reliable
 
 
 def extract_text_from_file(file_path, password=None):

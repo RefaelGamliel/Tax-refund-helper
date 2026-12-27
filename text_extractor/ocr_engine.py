@@ -10,10 +10,12 @@
 
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 from dotenv import load_dotenv
 
 load_dotenv()  # Load environment variables from .env file
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")   # pages run in parallel, so each process needs one thread
 
 
 # Tesseract adds invisible direction marks to Hebrew words, which break text matching
@@ -122,7 +124,11 @@ def rasterize_pdf(pdf_path, password=None):
 def extract_text_from_pdf(pdf_path, password=None):
     _configure_tesseract()  # fail fast, before rendering
     images = rasterize_pdf(pdf_path, password)
-    return [process_image_to_data(img, page_num=i + 1) for i, img in enumerate(images)]
+    if len(images) == 1:
+        return [process_image_to_data(images[0], page_num=1)]
+    # each page runs in a Tesseract process of its own; leave half of the processor free
+    with ThreadPoolExecutor(max(1, min(6, (os.cpu_count() or 2) // 2))) as pool:
+        return list(pool.map(process_image_to_data, images, range(1, len(images) + 1)))
 
 
 def extract_text_from_image(image_path):

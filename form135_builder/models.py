@@ -45,6 +45,8 @@ class DonationReceipt:
     date: Optional[str] = None            # dd/mm/yyyy as printed
     tax_year: Optional[int] = None
     institution_name: str = ""
+    name_source: str = ""                 # how the name was found: "registry" is the official name
+    pages: list = field(default_factory=list)        # in a file that holds several receipts
     institution_number: str = ""
     section_46_mentioned: bool = False
     owner: str = "filer"                  # who donated: "filer" / "spouse"

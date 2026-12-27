@@ -88,6 +88,8 @@ main { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
 .doc-owner.unknown { background: var(--warn-soft); }
 .doc-owner .doclist { margin-top: 4px; }
 .doc-summary { margin: 2px 0 0; }
+.receipt-list { margin: 4px 0 0; padding-inline-start: 18px; }
+.doclist .receipt-list li { display: list-item; padding: 1px 0; border: 0; }
 .doclist input.doc-name { width: 220px; padding: 5px 10px; font-size: .9rem; margin: 6px 0 0 8px; }
 .doclist select { width: auto; padding: 5px 10px; font-size: .9rem; margin-top: 6px; }
 .view-btn { border: 0; background: none; color: var(--primary); font: inherit; font-size: .9rem; cursor: pointer; padding: 2px 6px; text-decoration: underline; }

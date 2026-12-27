@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from form135_builder.donation_parser import parse_donation
+from form135_builder.donation_parser import parse_donations
 from form135_builder.form_106_parser import parse_form_106
 from form135_builder.id_appendix_parser import parse_id_appendix
 from text_extractor import OCRUnavailableError, PDFPasswordRequired, extract_text_from_file
@@ -16,6 +16,7 @@ class ProcessedDocument:
     source_file: str
     doc_type: str
     parsed: Any = None
+    receipts: list = field(default_factory=list)   # all the donation receipts of the file; parsed is the first
     error: str = ""
     error_code: str = ""   # password_required / wrong_password / ocr_unavailable / unreadable / unknown_type
     pages: list = field(default_factory=list, repr=False)
@@ -23,7 +24,6 @@ class ProcessedDocument:
 
 PARSERS = {
     dc.FORM_106: parse_form_106,
-    dc.DONATION_RECEIPT: parse_donation,
     dc.ID_APPENDIX: parse_id_appendix,
 }
 
@@ -32,7 +32,10 @@ def process_pages(pages, source_file, forced_type=None) -> ProcessedDocument:
     doc_type = forced_type or dc.classify(pages)
     doc = ProcessedDocument(source_file=source_file, doc_type=doc_type, pages=pages)
     parser = PARSERS.get(doc_type)
-    if parser:
+    if doc_type == dc.DONATION_RECEIPT:
+        doc.receipts = parse_donations(pages, source_file)
+        doc.parsed = doc.receipts[0]
+    elif parser:
         doc.parsed = parser(pages, source_file)
     elif doc_type == dc.PAYSLIP:
         doc.error = "תלושי שכר עדיין לא נקראים, והסכומים מהם לא נכנסים לחישוב. במקומם צריך את טופס 106 השנתי."
