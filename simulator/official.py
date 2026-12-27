@@ -10,6 +10,7 @@
 #
 # Requires (on the user's computer):  pip install playwright
 # Uses the installed Google Chrome; otherwise run once:  playwright install chromium
+import re
 import threading
 
 from .details import fill_details
@@ -93,7 +94,12 @@ def _wait(page, stop, predicate, timeout_s):
             pass   # page navigating
         if time.time() > end:
             return False
-        page.wait_for_timeout(500)
+        try:
+            page.wait_for_timeout(500)
+        except Exception:
+            if page.is_closed():         # the user closed the window: not an error
+                raise Cancelled() from None
+            raise
 
 
 # Simulator field ids for personal details. "bzr" = the registered spouse (the filer), "bz" = the other spouse.
@@ -133,33 +139,43 @@ def _fill_people(page, people: dict):
                 pass
 
 
+def _fill_amount(page, code, value) -> bool:
+    """Writes one amount and reads it back. False when the site has no such field, or did not keep it."""
+    field, text = page.locator(f"#txt{code}"), str(int(round(float(value))))
+    try:
+        if not field.count():
+            return False
+        if re.sub(r"\D", "", field.input_value(timeout=3000)) != text:
+            field.fill(text, timeout=3000)
+            field.dispatch_event("blur")
+        return re.sub(r"\D", "", field.input_value(timeout=3000)) == text
+    except Cancelled:
+        raise
+    except Exception:            # locked: the site sets it in one of its wizards
+        return False
+
+
 def fill_page(page, codes: dict, married: bool | None, year: int | None = None, wait_ms: int = 300_000, stop=None,
               people: dict | None = None, details: dict | None = None, notes: list | None = None):
     """Fill an already-open simulator page. Waits (up to wait_ms) for the form to appear,
     so the user can navigate through the site's menu if the direct link redirects."""
     if not _wait(page, stop, lambda: page.locator("#txt158").count() > 0, wait_ms / 1000):
         raise TimeoutError(f"form_not_found: {page.url}")
+    # The income fields appear before the rest of the page has arrived. Filling then would skip
+    # what is further down, the tax withheld (042) included.
+    _wait(page, stop, lambda: page.evaluate("document.readyState") == "complete", 30)
     if married is not None:          # first: selecting "married" enables the spouse fields
         radio = "#nasui" if married else "#ravak"
         if page.locator(radio).count():
             page.check(radio)
     _fill_people(page, people)
-    filled, missing = [], []
-    for code, value in codes.items():
-        sel = f"#txt{code}"
-        if page.locator(sel).count() == 0:
-            missing.append(code)
-            continue
-        try:
-            page.fill(sel, str(int(round(float(value)))), timeout=3000)
-        except Exception:        # locked: the site sets it in one of its wizards
-            missing.append(code)
-            continue
-        page.dispatch_event(sel, "blur")
-        filled.append(code)
-    missing += fill_details(page, details, notes)
-    # an amount that only a wizard may write (Eilat) is not missing once the wizard wrote it
-    missing = [c for c in missing if not (c in codes and page.locator(f"#txt{c}").count() and page.input_value(f"#txt{c}"))]
+    filled = [code for code, value in codes.items() if _fill_amount(page, code, value)]
+    problems = fill_details(page, details, notes)
+    # the site's own scripts and wizards ran since: check every amount again
+    filled = [code for code, value in codes.items() if _fill_amount(page, code, value)
+              # an amount that only a wizard may write (Eilat) is fine once the wizard wrote it
+              or (code not in filled and page.locator(f"#txt{code}").count() and page.input_value(f"#txt{code}"))]
+    missing = [code for code in codes if code not in filled] + problems
     if filled:
         page.locator(f"#txt{filled[0]}").scroll_into_view_if_needed()
     return filled, missing

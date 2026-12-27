@@ -262,3 +262,61 @@ def test_wizards_are_completed_or_cancelled_and_reported():
         assert done == [] and "לא נמצא" in problems[0]
         assert page.locator("iframe").count() == 0 and page.inner_text("#out") == ""
         browser.close()
+
+
+@pytest.mark.skipif(not os.path.exists(FIXTURE), reason="no fixture")
+def test_slow_page_is_filled_to_its_end():
+    """The site sends the income fields first; the tax withheld is much further down the page."""
+    import http.server
+    import threading
+    import time
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with open(FIXTURE, "rb") as f:
+        html = f.read()
+    cut = (html.find(b'id="txt158"') + html.find(b'id="txt042"')) // 2
+
+    class SlowSite(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            if self.path == "/form":
+                self.wfile.write(html[:cut])
+                self.wfile.flush()
+                time.sleep(1.5)
+                self.wfile.write(html[cut:])
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowSite)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}/"
+    try:
+        with sync_api.sync_playwright() as p:
+            browser = _launch_browser(p)
+            page = browser.new_page()
+            page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
+            page.goto(base)
+            page.evaluate("location.href = '/form'; 0")
+            filled, missing = fill_page(page, {"158": 1000, "042": 200, "037": 50}, married=False, wait_ms=10000)
+            assert (filled, missing) == (["158", "042", "037"], [])
+            assert page.input_value("#txt042") == "200"
+            browser.close()
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.skipif(not os.path.exists(FIXTURE), reason="no fixture")
+def test_amount_erased_by_the_site_is_written_again(monkeypatch):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from simulator import official
+    monkeypatch.setattr(official, "fill_details", lambda page, *a: page.evaluate("txt042.value = ''; []"))
+    with sync_api.sync_playwright() as p:
+        browser = _launch_browser(p)
+        page = browser.new_page()
+        page.route("**/*", lambda r: r.abort() if not r.request.url.startswith("file:") else r.continue_())
+        page.goto("file://" + FIXTURE)
+        assert fill_page(page, {"158": 1000, "042": 200}, married=False, wait_ms=5000) == (["158", "042"], [])
+        assert page.input_value("#txt042") == "200"
+        browser.close()
