@@ -23,7 +23,7 @@ def test_only_this_computers_address_is_served():
     assert client.get("/", headers={"host": "localhost:8000"}).status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/api/documents", "/api/report", "/api/report/send", "/api/donations", "/api/signature", "/api/form135", "/api/simulator",
+@pytest.mark.parametrize("path", ["/api/documents", "/api/report", "/api/report/send", "/api/update/install", "/api/donations", "/api/signature", "/api/form135", "/api/simulator",
                                   "/api/simulator/install", "/api/simulator/install-browser"])
 def test_other_sites_cannot_use_the_api(path, monkeypatch):
     def never(*a, **k):
@@ -126,7 +126,7 @@ def test_page_runs_only_its_own_scripts():
     # official pages and the page of this project, only as links the user may click
     assert set(re.findall(r"https?://[^\"/]+/[^\"]*", code)) == {"https://www.gov.il/he/service/itc135", "https://go.gov.il/InfoCenter",
                                                              "https://secapp.taxes.gov.il/srsherutatzmi",
-                                                             "https://www.masav.co.il/participants-list/", "https://docs.google.com/forms/d/e/1FAIpQLSfon2HjndjAJbVZVU3vGuXLH0e3Z5dOuC8qWTfPZIQW31_WbQ/viewform",
+                                                             "https://www.masav.co.il/participants-list/", "https://github.com/RefaelGamliel/Tax-refund-helper/releases/latest", "https://docs.google.com/forms/d/e/1FAIpQLSfon2HjndjAJbVZVU3vGuXLH0e3Z5dOuC8qWTfPZIQW31_WbQ/viewform",
                                                              "https://www.boi.org.il/roles/supervisionregulation/payment-systems-oversight/psaccess/code/"}
 
 

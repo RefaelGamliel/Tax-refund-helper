@@ -2,7 +2,7 @@
 #define App "Tofes135"
 #define AppName "כלי עזר להכנת טופס 135"
 #ifndef Version
-  #define Version "0.1.2"
+  #define Version "0.1.3"
 #endif
 
 [Setup]
@@ -42,3 +42,10 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#App}.exe"
 
 [Run]
 Filename: "{app}\{#App}.exe"; Description: "הפעלת הכלי"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#App}.exe"; Parameters: "--after-update"; Flags: nowait skipifnotsilent; Check: IsUpdate
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;

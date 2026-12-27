@@ -28,6 +28,7 @@ from orchestrator import document_classifier as dc
 from orchestrator.pipeline import ProcessedDocument, process_file
 from orchestrator.problem_report import build as build_report
 from webapp import VERSION
+from webapp import updates
 from webapp.security import LocalOnly
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -90,6 +91,22 @@ def meta():
         "support": dc.SUPPORT,
         "amounts": AMOUNT_GROUPS, "localities": localities(),
     }
+
+
+@app.get("/api/update")
+def update_check(again: bool = False):
+    return updates.check(again)
+
+
+@app.post("/api/update/install")
+def update_install():
+    """Only from the "update now" button. The small window of the app starts the installer when the file is ready."""
+    return {"started": updates.start()}
+
+
+@app.get("/api/update/status")
+def update_status():
+    return {**updates.state, "version": VERSION}
 
 
 @app.post("/api/documents")

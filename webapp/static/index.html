@@ -24,6 +24,7 @@
   <button type="button" class="btn primary" id="nextStep">המשך</button>
   <nav class="sections" id="sections" aria-label="סעיפים בדף הזה"></nav>
 </div>
+<div class="update-bar" id="updateBar" role="status" hidden></div>
 <div class="save-bar small muted">
   <span>הנתונים נשמרים לבד בדפדפן הזה, במחשב הזה בלבד. <span id="saveNote" role="status"></span></span>
   <button type="button" class="btn" id="clearAll" hidden>מחיקת כל הנתונים</button>
@@ -247,7 +248,7 @@
   </section>
 </main>
 
-<footer>הכלי הוא עזר בלבד ואינו ייעוץ מס, ואינו של רשות המסים. הוא ניתן כמו שהוא, בלי שום אחריות של מי שיצר או מפיץ אותו, ככל שהחוק מתיר. הבדיקה של כל הנתונים וההגשה בזמן הן באחריות המגיש. מותר להשתמש ולהפיץ בחינם, ואסור למכור. <a href="https://docs.google.com/forms/d/e/1FAIpQLSfon2HjndjAJbVZVU3vGuXLH0e3Z5dOuC8qWTfPZIQW31_WbQ/viewform" target="_blank" rel="noopener noreferrer">לפניות ולדיווח על בעיות</a></footer>
+<footer>הכלי הוא עזר בלבד ואינו ייעוץ מס, ואינו של רשות המסים. הוא ניתן כמו שהוא, בלי שום אחריות של מי שיצר או מפיץ אותו, ככל שהחוק מתיר. הבדיקה של כל הנתונים וההגשה בזמן הן באחריות המגיש. מותר להשתמש ולהפיץ בחינם, ואסור למכור. <a href="https://docs.google.com/forms/d/e/1FAIpQLSfon2HjndjAJbVZVU3vGuXLH0e3Z5dOuC8qWTfPZIQW31_WbQ/viewform" target="_blank" rel="noopener noreferrer">לפניות ולדיווח על בעיות</a><div>גרסה <bdi id="appVersion"></bdi> · <button type="button" class="link-btn" id="checkUpdate">בדיקת עדכונים</button> <span id="updateNote" role="status"></span></div></footer>
 <dialog class="viewer" id="viewer" aria-labelledby="viewerName">
   <header title="אפשר לגרור את החלון מכאן"><span id="viewerName"></span><button type="button" class="btn" id="viewerDock">הצמדה לצד</button><button type="button" class="btn" id="viewerOut" title="חלון שאפשר להעביר למסך אחר">פתיחה בחלון נפרד</button><button type="button" class="btn" id="viewerClose">סגירה</button></header>
   <div id="viewerBody"></div>
@@ -293,5 +294,6 @@
 <script src="/static/report.js"></script>
 <script src="/static/dates.js"></script>
 <script src="/static/sign.js"></script>
+<script src="/static/updates.js"></script>
 </body>
 </html>

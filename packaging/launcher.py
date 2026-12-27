@@ -87,12 +87,32 @@ def make_window(url):
     return root
 
 
-def window(url, server):
+def install_update(path):
+    """Starts the downloaded installer as the last thing this app does. It opens the new version when it is done."""
+    import ctypes
+    import subprocess
+    # what the packaged app set for itself must not reach the next version
+    env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI") and k not in ("TCL_LIBRARY", "TK_LIBRARY")}
+    ctypes.windll.kernel32.SetDllDirectoryW(None)
+    subprocess.Popen([path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/update=1", "/DIR=" + os.path.dirname(sys.executable)],
+                     env=env, cwd=os.path.dirname(path), close_fds=True)
+
+
+def window(url, server, show_page=True):
+    from webapp import updates
     root = make_window(url)
+
+    def close_for_update():
+        if updates.ready_installer:
+            root.after(1500, root.destroy)       # the page learns first that the installation begins
+        else:
+            root.after(500, close_for_update)
+    close_for_update()
 
     def open_when_ready(tries=80):
         if server.started:
-            webbrowser.open(url)
+            if show_page:
+                webbrowser.open(url)
         elif tries:
             root.after(250, open_when_ready, tries - 1)
     root.after(100, open_when_ready)
@@ -179,8 +199,11 @@ def main():
     if server is None:             # a second click on the icon
         webbrowser.open(url)
         return
-    window(url, server)
+    window(url, server, show_page="--after-update" not in sys.argv)       # after an update the open page comes back by itself
     server.should_exit = True
+    from webapp import updates
+    if updates.ready_installer:
+        install_update(updates.ready_installer)
 
 
 if __name__ == "__main__":
