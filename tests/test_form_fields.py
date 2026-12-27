@@ -11,7 +11,7 @@ from form135_builder.models import PersonalDetails
 from form135_builder.official_form import render_official
 from webapp.server import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1")
 
 
 def _words(pdf, page):
@@ -77,7 +77,6 @@ def test_spouse_employer_goes_to_the_spouse_column():
     assert sum(w["text"] == "Town" for w in first) == 2       # mail and home address
     single = {**BODY, "personal": {"marital_status": "רווק/ה"}}
     assert "70,000" not in {w["text"] for w in _words(client.post("/api/form135", json=single).content, 0)}
-    assert client.post("/api/estimate", json=BODY).json()["estimate"]["tax_withheld"] == 9000
 
 
 def test_salary_tax_is_not_repeated_as_other_withholding(monkeypatch):

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>הכנת טופס 135 — בקשה להחזר מס</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -11,14 +12,17 @@
   <div class="brand">
     <span class="logo">135</span>
     <div>
-      <h1>הכנת טופס 135</h1>
-      <p>בקשה להחזר מס לשכירים — בלי להכיר את הקודים</p>
+      <h1>כלי עזר להכנת טופס 135 להגשת בקשה להחזר מס לשכירים</h1>
     </div>
   </div>
   <div class="privacy">🔒 כל המידע נשאר במחשב שלך</div>
 </header>
 
-<nav class="stepper" id="stepper"></nav>
+<div class="step-bar">
+  <button type="button" class="btn" id="prevStep">חזרה</button>
+  <nav class="stepper" id="stepper" aria-label="שלבים"></nav>
+  <button type="button" class="btn primary" id="nextStep">המשך</button>
+</div>
 <div class="save-bar small muted">
   <span>הנתונים נשמרים לבד בדפדפן הזה, במחשב הזה בלבד. <span id="saveNote" role="status"></span></span>
   <button type="button" class="btn" id="clearAll" hidden>מחיקת כל הנתונים</button>
@@ -34,7 +38,7 @@
   <section class="step" data-step="1" data-title="מסמכים">
     <div class="card">
       <h2>העלאת מסמכים</h2>
-      <p class="muted">טופסי 106 מכל המעסיקים, קבלות על תרומות וספח תעודת זהות. אפשר להעלות כמה קבצים יחד, בפורמט PDF או תמונה. מהספח ימולאו הפרטים האישיים, פרטי בן/בת הזוג והילדים, ואפשר לתקן הכול.</p>
+      <p class="muted">טופסי 106 מכל המעסיקים, קבלות על תרומות, ספח תעודת זהות, ואישורים שמצרפים לטופס, כמו אישור על חשבון הבנק, 1312א, תעודת שחרור או טופס 119. אפשר גם להעלות אותם אחר כך, בשלב המתאים. אפשר להעלות כמה קבצים יחד, בפורמט PDF או תמונה. מהספח ימולאו הפרטים האישיים, פרטי בן/בת הזוג והילדים, ואפשר לתקן הכול.</p>
       <label class="dropzone" id="dropzone">
         <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png" hidden>
         <span class="dz-icon">⬆</span>
@@ -44,7 +48,6 @@
       <div id="docList"></div>
       <p class="muted small" id="noDocsHint">אין מסמכים? אפשר להמשיך ולהזין את הנתונים ידנית.</p>
     </div>
-    <div class="actions"><span></span><button class="btn primary" data-next>המשך</button></div>
   </section>
 
   <!-- 2. income -->
@@ -65,11 +68,10 @@
     </div>
     <div class="card">
       <h2>סכומים נוספים</h2>
-      <p class="muted">רק אם יש כאלה. סכומים שכבר נכללו בטופסי 106 למעלה לא רושמים שוב. הסכומים ייכתבו בטופס ויישלחו לסימולטור אם פותחים אותו, אבל לא נכללים בהערכה הפשוטה שבסיכום.</p>
+      <p class="muted">רק אם יש כאלה. סכומים שכבר נכללו בטופסי 106 למעלה לא רושמים שוב. הסכומים ייכתבו בטופס וייכללו בחישוב של הסימולטור הרשמי.</p>
       <div id="amounts"></div>
     </div>
     <div class="totals" id="incomeTotals"></div>
-    <div class="actions"><button class="btn" data-prev>חזרה</button><button class="btn primary" data-next>המשך</button></div>
   </section>
 
   <!-- 3. donations -->
@@ -77,6 +79,7 @@
     <div class="card">
       <h2>תרומות (סעיף 46)</h2>
       <p class="muted">תרומה למוסד מוכר מזכה ב-35% מסכומה. הקבלות שהועלו מופיעות כאן, ואפשר להוסיף קבלות ידנית. קבלה על שם שניכם נרשמת אצל בן הזוג הרשום, ואפשר להעביר אותה לבן/בת הזוג. קבלה על שם אחד מכם נשארת אצלו.</p>
+      <div class="drop-area" data-area="donation_receipt" data-text="העלאת קבלות על תרומות"></div>
       <table class="table" id="donationTable">
         <thead><tr><th>לכלול</th><th style="min-width:150px">קובץ / מוסד</th><th>מספר מוסד</th><th>תאריך</th><th>סכום (₪)</th><th>על שם מי</th><th></th></tr></thead>
         <tbody></tbody>
@@ -85,7 +88,6 @@
       <div class="tiles" id="donationTiles"></div>
       <ul class="notes" id="donationNotes"></ul>
     </div>
-    <div class="actions"><button class="btn" data-prev>חזרה</button><button class="btn primary" data-next>המשך</button></div>
   </section>
 
   <!-- 4. personal -->
@@ -143,7 +145,11 @@
           <label><span>טלפון בעבודה</span><input name="spouse_work_phone" inputmode="tel" dir="ltr" placeholder="02-0000000"></label>
         </form>
       </div>
-      <h3>חשבון בנק לקבלת ההחזר</h3>
+    </div>
+    <div class="card needed" id="bankCard">
+      <div class="row-between"><h2>חשבון בנק לקבלת ההחזר</h2><span class="badge" id="bankBadge"></span></div>
+      <p>לחשבון הזה רשות המסים תעביר את ההחזר. הוא צריך להיות על שם מגיש הבקשה (בן הזוג הרשום), וצריך לצרף לטופס אסמכתה, כמו צילום המחאה או אישור מהבנק.</p>
+      <div class="drop-area" data-area="bank_proof" data-text="העלאת אישור ניהול חשבון או צילום המחאה. הפרטים ימולאו ממנו"></div>
       <form class="grid" id="bankForm" autocomplete="off">
         <label><span>מספר הבנק</span><input name="bank_name" inputmode="numeric" dir="ltr" maxlength="2" placeholder="לדוגמה: 12"></label>
         <label><span>סניף</span><input name="bank_branch" inputmode="numeric" dir="ltr" placeholder="3 ספרות"></label>
@@ -158,6 +164,7 @@
     <div class="card">
       <h2>פרטים לנקודות זיכוי</h2>
       <p class="muted">ממלאים רק מה שרלוונטי. הפרטים ייכתבו בטופס 135.</p>
+      <div class="drop-area" data-area="support" data-text="העלאת אישורים: 1312א, תעודת שחרור, טופס 119 או אישור זכאות לתואר, תוספת פעילות, תעודת עולה ועוד. הפרטים ימולאו מהם"></div>
       <h3>הילדים שלי</h3>
       <p class="muted small">רושמים תאריך לידה ובוחרים איפה כל ילד נספר, והטבלה שמתחת תתמלא לפי הגיל בשנת המס. מספח תעודת זהות התאריכים נקראים לבד, אבל לא כתוב בו מי מחזיק בילד ומי מקבל קצבה, ולכן את זה צריך לבחור.</p>
       <div id="childList"></div>
@@ -170,36 +177,22 @@
       <table class="table credits" id="localityTable"></table>
       <datalist id="localities"></datalist>
       <ul class="notes" id="creditErrors"></ul>
-      <p class="muted small">הסימונים והפרטים כאן לא משנים את ההערכה בשלב הבא. שם מזינים את מספר נקודות הזיכוי בנפרד. לסימולטור של רשות המסים, אם פותחים אותו, נשלחים הפרטים שמשפיעים על החישוב.</p>
+      <p class="muted small">הפרטים כאן שמשפיעים על החישוב נשלחים לסימולטור של רשות המסים כשמחשבים בו את ההחזר.</p>
     </div>
-    <div class="actions"><button class="btn" data-prev>חזרה</button><button class="btn primary" data-next>המשך</button></div>
   </section>
 
   <!-- 5. summary -->
   <section class="step" data-step="5" data-title="סיכום והפקה" hidden>
     <div class="card">
-      <h2>בדיקת כדאיות</h2>
-      <label class="inline-field">נקודות זיכוי מעבר ל-2.25 הבסיסיות
-        <input id="extraPoints" type="number" min="0" step="0.25" dir="ltr" placeholder="0">
-      </label>
-      <p class="muted small">למשל בגלל ילדים, תואר אקדמי או שחרור משירות. אם לא ידוע — אפשר להשאיר ריק.</p>
-      <div class="result" id="result"></div>
-      <details class="breakdown">
-        <summary>פירוט החישוב</summary>
-        <table class="table compact" id="breakdown"></table>
-      </details>
-      <p class="muted small">ההערכה פשוטה: היא לא כוללת זיכויים על פנסיה וביטוח חיים, הכנסות מהון, יישוב מזכה ועוד, ולכן ייתכן שההחזר בפועל גבוה יותר. לבדיקה מלאה כדאי להשוות לסימולטור של רשות המסים.</p>
-    </div>
-    <div class="card">
-      <h2>בדיקה בסימולטור של רשות המסים</h2>
-      <p class="muted">ייפתח חלון דפדפן עם הסימולטור הרשמי, והסכומים לפי הקודים ימולאו בו אוטומטית. לסימולטור נשלחים הסכומים, המצב המשפחתי, המין, שנת וחודש הלידה והפרטים לנקודות זיכוי: ילדים, הורות ומזונות, שירות, נכות, עלייה או חזרה לארץ, לימודים, ויישוב מזכה עם תאריכי המגורים. לא נשלחים שמות, מספרי זהות, כתובת, טלפון, מייל או חשבון בנק.</p>
+      <h2>כמה החזר מגיע?</h2>
+      <p class="muted">החישוב נעשה בסימולטור הרשמי של רשות המסים. ייפתח חלון נפרד, הנתונים ימולאו בו לבד, והתוצאה תופיע כאן. לסימולטור נשלחים הסכומים, המצב המשפחתי, המין, שנת וחודש הלידה והפרטים לנקודות זיכוי: ילדים, הורות ומזונות, שירות, נכות, עלייה או חזרה לארץ, לימודים, ויישוב מזכה עם תאריכי המגורים. לא נשלחים שמות, מספרי זהות, כתובת, טלפון, מייל או חשבון בנק.</p>
       <ol class="muted small steps-list">
-        <li>חכו שהמילוי יסתיים, ואל תלחצו בחלון לפני כן. חלונות קטנים ייפתחו וייסגרו בו לבד.</li>
-        <li>בדקו שהפרטים שמולאו נכונים, והשלימו את מה שמופיע כאן ברשימה.</li>
-        <li>לחצו בסימולטור על "חישוב" כדי לראות את התוצאה הרשמית.</li>
+        <li>אל תלחצו בחלון של הסימולטור עד שהתוצאה מופיעה כאן. חלונות קטנים ייפתחו וייסגרו בו לבד.</li>
+        <li>אם יש פרטים שצריך להשלים באתר, הם יופיעו כאן ברשימה. משלימים אותם בחלון של הסימולטור, לוחצים שם על "חישוב", והתוצאה כאן תתעדכן.</li>
       </ol>
-      <button class="btn" id="openSimulator">פתיחת הסימולטור הרשמי</button>
-      <p class="muted small" id="simNote"></p>
+      <button class="btn primary" id="openSimulator">חישוב ההחזר בסימולטור הרשמי</button>
+      <div class="muted small" id="simNote" role="status"></div>
+      <div id="simResult"></div>
     </div>
     <div class="card">
       <h2>הפקת טופס 135</h2>
@@ -211,7 +204,15 @@
       <button class="btn primary big" id="generate">הפקת PDF</button>
       <p class="muted small" id="genNote"></p>
     </div>
-    <div class="actions"><button class="btn" data-prev>חזרה</button><span></span></div>
+    <div class="card" id="submitCard">
+      <h2>מה מגישים יחד עם הטופס</h2>
+      <p class="muted">הרשימה נבנתה לפי מה שמילאתם, על בסיס רשימת המסמכים של רשות המסים. ייתכן שפקיד השומה יבקש מסמכים נוספים.</p>
+      <ul class="attach-list" id="attachList"></ul>
+      <div class="drop-area" data-area="summary" data-text="העלאת מסמך שחסר ברשימה"></div>
+      <div id="attachOther"></div>
+      <h3>איך מגישים</h3>
+      <div id="submitHow"></div>
+    </div>
   </section>
 </main>
 

@@ -33,6 +33,10 @@ EXTRA_VOCAB = """
 הורה ההורה השני הסב סב אב אם כתובת הכתובת המען הרחוב היישוב הישוב הבית כניסה קומה דירה סמל הנפקה ההנפקה הנפקת
 תוקף בתוקף עברי העברי הלועזי המין הלאום אזרחות האזרחות אזרח מעמד דת ארץ מדינת ישראל רשות האוכלוסין וההגירה
 משרד הפנים מיום ביום מתאריך עד המחזיק המחזיקה הרשום רשומים פרטי אישיים כתובתו שינוי שם סטטוס גיל קודמים דיגיטלי
+חשבון החשבון בנק הבנק סניף הסניף ניהול אישור מאשרים בזאת לכל מאן דבעי שלמו לפקודת IBAN בעל בעלי החשבונות
+תושבות תושב/ת מזכה מועצה אזורית מקומית עיריה 1312 1312א שחרור השחרור תעודת גיוס הגיוס שירות השירות סדיר לאומי צה"ל צבא הגנה לישראל
+תואר ראשון שני שלישי אקדמי מקצוע לימודים הלימודים סיום סיים סיימה זכאות זכאי זכאית לתואר 119 תוספת פעילות רמה א
+עולה עלייה העלייה חוזר חזרה החזרה 127 116א 116ד 161 867 857 837
 עמוד מתוך תאריך הפקה הופק ע"י חילן מלם תים מיכפל סינאל שקלים ש"ח ₪ קוד שדה בטופס 135 1301
 """.split()
 
@@ -164,6 +168,12 @@ def report(path, password=None, forced_type=None):
         p(f"headings: {a.sections}  holder: {sorted(a.personal)}  spouse: {sorted(a.spouse)}  "
           f"children with a birth date: {len(a.children)}")
         for w in a.warnings:
+            p(f"  warning: {w}")
+
+    if doc.doc_type in dc.SUPPORT and doc.parsed is not None:   # which details were found, never their values
+        s = doc.parsed
+        p(f"supporting document: details {sorted(s.details)}  id found: {bool(s.employee_id)}  possible ids: {len(s.id_hints)}")
+        for w in s.warnings:
             p(f"  warning: {w}")
 
     for pg in doc.pages:

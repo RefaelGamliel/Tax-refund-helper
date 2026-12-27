@@ -6,7 +6,7 @@
 const storage = (() => {
   const VERSION = 1;
   const FORMS = ["#personalForm", "#spouseForm", "#bankForm"];
-  const KEPT = ["step", "employers", "receipts", "year", "yearTouched", "extraPoints", "credits", "amounts", "children", "otherExtraPoints", "autoId"];
+  const KEPT = ["step", "employers", "receipts", "year", "yearTouched", "credits", "amounts", "children", "autoId", "sim"];
   const channel = "BroadcastChannel" in window ? new BroadcastChannel("form135") : null;
   let db = null, last = "", stopped = false, saving = Promise.resolve();
 
@@ -77,7 +77,6 @@ const storage = (() => {
     for (const [form, values] of Object.entries(saved.forms))
       for (const [name, value] of Object.entries(values)) if ($(form).elements[name]) $(form).elements[name].value = value;
     if (saved.signDate !== undefined) $("#signDate").value = saved.signDate;
-    $("#extraPoints").value = state.extraPoints ?? "";
     $("#spouseSection").hidden = !isMarried();
     renderYear();
     syncChecks();

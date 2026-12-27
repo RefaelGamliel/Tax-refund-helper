@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 from form135_builder.signature import SignatureError, clean_signature, data_url, decode_png
 from webapp.server import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1")
 
 
 def draw(size=(1200, 900), ink=(25, 35, 120), shade=0, mode="RGB", box=(300, 350, 900, 550), fmt="PNG", exif=None):

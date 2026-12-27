@@ -217,3 +217,34 @@ def make_id_appendix(path, table=False):
         line(y, (560, number), (440, name), (320, born), (200, sex))
     c.save()
     return path
+
+
+def make_lines(path, lines):
+    """A plain page: each item is one printed line, or a list of (x, text) for a line of columns."""
+    c = _canvas(path)
+    for n, line in enumerate(lines):
+        for x, text in ([(560, line)] if isinstance(line, str) else line):
+            c.drawRightString(x, 800 - 24 * n, get_display(text))
+    c.save()
+    return path
+
+
+def fill_blank(path, blank, texts):
+    """Writes invented details on an official blank form. texts: (x of the right edge, y from the top, text)."""
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+    writer = PdfWriter()
+    for n, page in enumerate(PdfReader(blank).pages):
+        page = writer.add_page(page)
+        if n:
+            continue
+        buf = io.BytesIO()
+        c = _canvas(buf)
+        c._code.append("0 Tc 0 Tw")       # the blank form leaves its own letter spacing behind
+        for x, y, text in texts:
+            c.drawRightString(x, float(page.mediabox.height) - y, get_display(text))
+        c.save()
+        page.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
+    writer.write(path)
+    return path

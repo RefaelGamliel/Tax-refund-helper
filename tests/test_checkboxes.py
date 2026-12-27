@@ -10,7 +10,7 @@ from form135_builder.models import PersonalDetails
 from form135_builder.official_form import available_templates, load_layout
 from webapp.server import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1")
 
 
 def _marks(pdf):

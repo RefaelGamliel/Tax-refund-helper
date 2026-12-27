@@ -16,7 +16,7 @@ def clean_signature(content: bytes) -> bytes:
     """Image bytes -> PNG with a transparent background. Raises SignatureError."""
     from PIL import Image, ImageChops, ImageFilter, ImageOps
     try:
-        image = Image.open(io.BytesIO(content))
+        image = Image.open(io.BytesIO(content), formats=("JPEG", "PNG"))
         image.draft("RGB", (MAX_SIDE, MAX_SIDE))
         image = ImageOps.exif_transpose(image).convert("RGBA")
     except Exception as e:

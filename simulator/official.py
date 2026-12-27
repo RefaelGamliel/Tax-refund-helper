@@ -5,14 +5,15 @@
 # The simulator names its fields after the form codes (txt158, txt042, ...),
 # so filling is a direct mapping. Sent: amounts, marital status, sex and birth
 # year/month of each spouse, and the credit-point details in details.py —
-# no name or ID number. The user reviews, completes the site's own wizards
-# (immigration, returning resident, studies) and clicks "חישוב" themselves.
+# no name or ID number. It then clicks "חישוב" and reads the result back
+# (result.py). The window stays open, so the user can check and correct there.
 #
 # Requires (on the user's computer):  pip install playwright
-# Uses the installed Google Chrome; otherwise run once:  playwright install chromium
+# Uses the installed Google Chrome or Microsoft Edge; otherwise run once:  playwright install chromium
 import re
 import threading
 
+from . import result as site_result
 from .details import fill_details
 
 BASE = "https://secapp.taxes.gov.il/shSimulatorMas"
@@ -182,17 +183,51 @@ def fill_page(page, codes: dict, married: bool | None, year: int | None = None, 
 
 
 def _launch(playwright):
-    try:
-        return playwright.chromium.launch(channel="chrome", headless=False)
-    except Exception:
-        return playwright.chromium.launch(headless=False)
+    for channel in ("chrome", "msedge"):          # Edge comes with Windows
+        try:
+            return playwright.chromium.launch(channel=channel, headless=False)
+        except Exception:
+            continue
+    return playwright.chromium.launch(headless=False)
 
 
-_state = {"thread": None, "stop": None, "status": "idle", "detail": "", "missing": [], "notes": []}
+_state = {"thread": None, "stop": None, "status": "idle", "detail": "", "missing": [], "notes": [], "result": None}
 
 
 def _set(status, detail=""):
-    _state.update(status=status, detail=detail, missing=[], notes=[])
+    _state.update(status=status, detail=detail, missing=[], notes=[], result=None)
+
+
+def _calculate(page, stop, timeout_s=40):
+    """Clicks "חישוב" and publishes the result, or the reason there is none."""
+    _state.update(status="calculating")
+    problem = ""
+    try:
+        if site_result.click_calculate(page):
+            # the table arrives row by row, so it counts only once its last row is there
+            _wait(page, stop, lambda: site_result.read_result(page) or site_result.site_message(page), timeout_s)
+            _state["result"] = site_result.read_result(page)
+            if not _state["result"] and site_result.on_result_page(page):
+                problem = "result_not_read"
+            elif not _state["result"]:
+                problem = site_result.site_message(page)
+    except Cancelled:
+        raise
+    except Exception:              # the form is filled anyway, so the user can click there
+        if page.is_closed():
+            raise Cancelled() from None
+    _state.update(status="calculated" if _state["result"] else "filled", detail=problem)
+
+
+def _follow(page, stop):
+    """Until the window closes: when the user corrects something there and calculates again, show the new result."""
+    def look():
+        if site_result.on_result_page(page):
+            found = site_result.read_result(page)
+            if found and found != _state["result"]:
+                _state.update(status="calculated", detail="", result=found)
+        return False
+    _wait(page, stop, look, timeout_s=10 ** 9)
 
 
 def open_simulator(year: int, codes: dict, married: bool | None, url: str | None = None, stop=None,
@@ -211,7 +246,13 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
             else:
                 # Enter through the home page, like a person would (creates the site's session)
                 _set("loading", MAIN_URL)
-                page.goto(MAIN_URL, wait_until="domcontentloaded")
+                try:
+                    page.goto(MAIN_URL, wait_until="domcontentloaded")
+                except Exception as e:           # the site sometimes drops the first connection
+                    if "net::ERR_" not in str(e) or page.is_closed():
+                        raise
+                    page.wait_for_timeout(3000)
+                    page.goto(MAIN_URL, wait_until="domcontentloaded")
                 if _is_error_page(page):
                     raise RuntimeError(f"site_error: {page.url}")
                 if _year_not_offered(page, year):
@@ -228,13 +269,19 @@ def open_simulator(year: int, codes: dict, married: bool | None, url: str | None
                                         details=details, notes=notes)
             _set("filled", f"filled={len(filled)} missing={','.join(missing)}")
             _state.update(missing=missing, notes=notes)
-            _wait(page, stop, lambda: False, timeout_s=10 ** 9)   # until closed / replaced
+            _calculate(page, stop)
+            _follow(page, stop)
             return filled, missing
         finally:
             try:
                 browser.close()
             except Exception:
                 pass
+
+
+def _closed():
+    """The result stays on the page after the user closes the window."""
+    _state.update(status="closed", detail="")
 
 
 def start_in_background(year, codes, married, people=None, details=None):
@@ -249,10 +296,10 @@ def start_in_background(year, codes, married, people=None, details=None):
     def run():
         try:
             open_simulator(year, codes, married, stop=stop, people=people, details=details)
-            _set("closed")
+            _closed()
         except Cancelled:
             if not stop.is_set():
-                _set("closed")
+                _closed()
         except ImportError:
             _set("error", "playwright_missing")
         except Exception as e:  # no browser, timeout, site change
@@ -262,10 +309,11 @@ def start_in_background(year, codes, married, people=None, details=None):
             else:
                 _set("error", msg.splitlines()[0][:300] if msg else type(e).__name__)
 
+    _set("launching")             # not the previous session's result
     _state.update(stop=stop, thread=threading.Thread(target=run, daemon=True))
     _state["thread"].start()
     return True
 
 
 def status():
-    return {"status": _state["status"], "detail": _state["detail"], "missing": _state["missing"], "notes": _state["notes"]}
+    return {k: _state[k] for k in ("status", "detail", "missing", "notes", "result")}

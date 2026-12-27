@@ -137,7 +137,7 @@ def test_diagnose_hides_path_when_unreadable(tmp_path):
 
 def test_api_password_and_forced_type(protected):
     from webapp.server import app
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     with open(protected, "rb") as f:
         data = f.read()
     r = client.post("/api/documents", files=[("files", ("p.pdf", data, "application/pdf"))]).json()[0]

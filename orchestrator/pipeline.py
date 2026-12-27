@@ -6,7 +6,9 @@ from typing import Any
 from form135_builder.donation_parser import parse_donations
 from form135_builder.form_106_parser import parse_form_106
 from form135_builder.id_appendix_parser import parse_id_appendix
+from form135_builder.support_parser import parse_support
 from text_extractor import OCRUnavailableError, PDFPasswordRequired, extract_text_from_file
+from text_extractor.errors import TooManyPages
 
 from . import document_classifier as dc
 
@@ -35,6 +37,8 @@ def process_pages(pages, source_file, forced_type=None) -> ProcessedDocument:
     if doc_type == dc.DONATION_RECEIPT:
         doc.receipts = parse_donations(pages, source_file)
         doc.parsed = doc.receipts[0]
+    elif doc_type in dc.SUPPORT:
+        doc.parsed = parse_support(pages, source_file, doc_type)
     elif parser:
         doc.parsed = parser(pages, source_file)
     elif doc_type == dc.PAYSLIP:
@@ -68,8 +72,10 @@ def process_file(path, forced_type=None, display_name=None, password=None) -> Pr
         if e.wrong_password:
             return fail("wrong_password", "הסיסמה שגויה. נסו שוב (לרוב זו תעודת הזהות, לפעמים בלי ספרת הביקורת).")
         return fail("password_required", "הקובץ מוגן בסיסמה. הזינו את הסיסמה (לרוב מספר תעודת הזהות).")
+    except TooManyPages:
+        return fail("unreadable", "בקובץ יש יותר מדי עמודים. כדאי לפצל אותו ולהעלות רק את העמודים שצריך.")
     except OCRUnavailableError:
         return fail("ocr_unavailable", OCR_HELP)
     except Exception as e:
-        return fail("unreadable", f"לא ניתן היה לקרוא את הקובץ: {e}")
+        return fail("unreadable", f"לא ניתן היה לקרוא את הקובץ. ייתכן שהוא פגום ({type(e).__name__}).")
     return process_pages(pages, name, forced_type)

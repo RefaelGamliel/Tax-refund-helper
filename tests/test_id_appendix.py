@@ -110,7 +110,7 @@ def test_dates():
 
 def test_api_does_not_return_childrens_identity(tmp_path):
     with open(make_id_appendix(str(tmp_path / "s.pdf")), "rb") as f:
-        r = TestClient(app).post("/api/documents", files=[("files", ("s.pdf", f, "application/pdf"))])
+        r = TestClient(app, base_url="http://127.0.0.1").post("/api/documents", files=[("files", ("s.pdf", f, "application/pdf"))])
     assert r.json()[0]["id_appendix"]["children"] == CHILDREN
     assert "000000034" not in r.text and "דוגמית" not in r.text
 

@@ -44,7 +44,8 @@ def main():
     url = f"http://{HOST}:{port}"
     print(f"Starting Tax Refund Helper on {url} ...", flush=True)
     threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
-    uvicorn.run(app, host=HOST, port=port, log_level="warning")
+    uvicorn.run(app, host=HOST, port=port, log_level="warning", access_log=False,
+                server_header=False, proxy_headers=False)
 
 
 if __name__ == "__main__":

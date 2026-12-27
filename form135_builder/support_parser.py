@@ -1,0 +1,273 @@
+# form135_builder/support_parser.py
+# Documents that are attached to Form 135 besides Form 106 and receipts: a bank
+# account confirmation, Form 1312א, a discharge certificate, Form 119 and others.
+# For some of them the details the form asks for are read too. Everything read is
+# a suggestion: the page shows it, and the user can correct it.
+#
+# The titles and labels of forms 1312א and 119 come from the official blank forms.
+# Banks, the army and universities have layouts of their own, so there only a value
+# printed next to a clear label is taken.
+import datetime
+import re
+from dataclasses import dataclass, field
+
+from .amounts import parse_amount
+from .credit_fields import localities
+from .form_106_parser import GenericForm106Parser
+from .id_appendix_parser import _rows
+
+# personal: the document belongs to one of the spouses, and so do its details
+TYPES = {
+    "bank_proof": {"he": "אישור על חשבון הבנק", "personal": False},
+    "form_1312a": {"he": "אישור תושבות ביישוב מזכה (1312א)", "personal": False},
+    "discharge": {"he": "תעודת שחרור או סיום שירות", "personal": True},
+    "studies": {"he": "סיום לימודים (טופס 119 או אישור זכאות)", "personal": True},
+    "activity": {"he": "אישור על תוספת פעילות רמה א", "personal": False},
+    "immigrant": {"he": "תעודת עולה", "personal": True},
+    "returning": {"he": "תעודת תושב חוזר", "personal": True},
+    "child_disability": {"he": "אישור רפואי או בקשה בגין קרוב נטול יכולת (127, 116א)", "personal": True},
+    "newborn_delay": {"he": "דחיית נקודת זיכוי לילד שנולד (116ד)", "personal": True},
+    "exemption": {"he": "תעודת עיוור או אישור פקיד השומה על נכות", "personal": True},
+    "divorce": {"he": "פסק דין גירושין או אסמכתאות על מזונות", "personal": True},
+    "btl": {"he": "אישור מהביטוח הלאומי", "personal": True},
+    "withholding": {"he": "טופס 867, 857 או 837", "personal": True},
+    "severance": {"he": "טופס 161", "personal": True},
+    "insurance": {"he": "אישור על קופת גמל או ביטוח חיים", "personal": True},
+    "other_support": {"he": "מסמך אחר לצירוף", "personal": True},
+}
+
+# all the patterns of a set must appear; the first type that matches wins
+SIGNS = [
+    ("form_1312a", [r"1312\s*/?\s*א|אישור\s+תושב(?:ות)?(?![א-ת])", r"י?ישוב|רשות"]),
+    ("studies", [r"תואר\s+אקדמי\s*/\s*תעודת\s+מקצוע"]),
+    ("newborn_delay", [r"116\s*ד(?![א-ת])"]),
+    ("child_disability", [r"116\s*א(?![א-ת])|טופס\s*127(?!\d)|נטול[ית]?\s+יכולת"]),
+    ("severance", [r"טופס\s*161(?!\d)"]),
+    ("withholding", [r"(?<!\d)(?:867|857|837)(?!\d)", r"ניכוי|נוכה|ריבית|תשלומים"]),
+    ("returning", [r"תעודת\s+תושב\s+חוזר|תושב\s+חוזר", r"תאריך|משרד\s+העליי?ה"]),
+    ("immigrant", [r"תעודת\s+עולה|עולה\s+חדש", r"תאריך|משרד\s+העליי?ה"]),
+    ("activity", [r"(?:תוספת|רמת)\s+(?:ה)?פעילות"]),
+    ("discharge", [r"תעודת\s+שחרור|(?:אישור|תאריך)\s+(?:ה)?שחרור|(?:סיום|תום)\s+(?:ה)?שירות|שוחרר", r"צה[\"״]?ל|צבא|שירות\s+(?:סדיר|לאומי|אזרחי)|משמר\s+הגבול"]),
+    ("exemption", [r"תעודת\s+עיוור|לקוי[ית]?\s+ראי+ה|9\s*\(\s*5\s*\)"]),
+    ("divorce", [r"גירושין|דמי\s+מזונות", r"בית\s+(?:ה)?(?:דין|משפט)|פסק\s+דין|הסכם|תעודת"]),
+    ("studies", [r"זכא(?:ות|י|ית)\s+לתואר|תעודת\s+מקצוע|(?:סיו?ם|סיימה?|השלימה?)\s+(?:את\s+)?(?:כל\s+)?(?:ה)?(?:חובות\w*\s+)?(?:ה)?(?:לימוד|תואר)",
+                 r"אוניברסיט|מכללה|מכללת|סמינר|מכון|מוסד|תואר"]),
+    ("bank_proof", [r"ניהול\s+(?:ה)?חשבון|פרטי\s+(?:ה)?חשבון|אישור\s+(?:על\s+)?(?:קיום\s+|בעלות\s+)?(?:ב)?(?:ה)?חשבון|שלמו\s+לפקודת|IBAN", r"בנק|IBAN", r"סניף|IBAN"]),
+    ("btl", [r"(?:ה)?מוסד\s+לביטוח\s+לאומי|ביטוח\s+לאומי", r"אישור", r"דמי\s|תגמול|קצבת|גמל"]),
+    ("insurance", [r"קופת\s+(?:ה)?גמל|קרן\s+(?:ה)?פנסיה|ביטוח\s+(?:ה)?חיים|ביטוח\s+מנהלים", r"אישור\s+(?:שנתי|למס|על|מס)|לצורכי?\s+מס|לצרכי\s+מס"]),
+]
+
+# two digits of the bank, as they are used in transfers
+BANKS = {"לאומי": "10", "דיסקונט": "11", "הפועלים": "12", "פועלים": "12", "אוצר החייל": "14", "מרכנתיל": "17",
+         "מזרחי": "20", "הבינלאומי": "31", "בינלאומי": "31", "יהב": "4", "מסד": "46", "פאגי": "52", "ירושלים": "54",
+         "וואן זירו": "18", "one zero": "18"}
+BANK_CODES = {*BANKS.values(), "9", "13", "26", "3"}
+MAX_REGULAR_SERVICE = 36       # months
+FORM_WORDS = {"רחוב"}          # a village, and also a word printed on every form
+
+
+@dataclass
+class SupportDocument:
+    source_file: str
+    type: str
+    details: dict = field(default_factory=dict)   # credit_fields keys without "spouse_", or bank_* keys
+    employee_id: str = ""                         # whose document it is, when an ID is printed
+    id_hints: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+
+
+def detect(text) -> str:
+    return next((key for key, signs in SIGNS if all(re.search(s, text, re.I) for s in signs)), "")
+
+
+def _dates(text) -> list:
+    out = []
+    # a line is read from right to left, so a date typed in three separate boxes comes out year first
+    backwards = [m[::-1] for m in re.findall(r"(?<![\d./-])(\d{4})\s?[./-]\s?(\d{1,2})\s?[./-]\s?(\d{1,2})(?!\d)", text)]
+    for d, m, y in backwards + re.findall(r"(?<!\d)(\d{1,2})\s?[./-]\s?(\d{1,2})\s?[./-]\s?(\d{4}|\d{2})(?!\d)", text):
+        year = int(y) if len(y) == 4 else 2000 + int(y) if 2000 + int(y) <= datetime.date.today().year else 1900 + int(y)
+        try:
+            date = datetime.date(year, int(m), int(d))
+        except ValueError:
+            continue
+        if date.year >= 1950:
+            out.append(date)
+    return out
+
+
+def _row_dates(row) -> list:
+    """The dates of a line, also when the digits were typed around printed slashes and came out as separate words."""
+    joined, end = "", None
+    for w in sorted((w for w in row["words"] if re.fullmatch(r"[\d/.-]+", w["text"])), key=lambda w: w["bbox"][0]):
+        joined += (" " if end is not None and w["bbox"][0] - end > 1.5 * row["h"] else "") + w["text"]
+        end = w["bbox"][2]
+    return _dates(row["text"]) or _dates(joined)
+
+
+def _near(rows, label, find):
+    """find(text) of what is printed after a label on its line, or else on the line below it."""
+    for n, row in enumerate(rows):
+        m = re.search(label, row["text"])
+        if not m:
+            continue
+        for text in [row["text"][m.end():]] + [r["text"] for r in rows[n + 1:n + 2] if r["y"] - row["y"] < 4 * row["h"]]:
+            found = find(text)
+            if found:
+                return found
+    return None
+
+
+def _past(dates):
+    return next((d for d in dates if d <= datetime.date.today()), None)
+
+
+def _date_near(rows, label):
+    return _near(rows, label, lambda text: _past(_dates(text)))
+
+
+def _letters(text):
+    return " ".join(re.findall(r"[א-ת]+", re.sub(r"['\"׳״]", "", text)))
+
+
+def _locality(rows) -> str:
+    """A name from the official list, printed near the word "יישוב" or "תושב"."""
+    near = [k for n, r in enumerate(rows) if re.search(r"י?ישוב|תושב", r["text"]) for k in range(n - 1, n + 2) if 0 <= k < len(rows)]
+    lines = [f" {_letters(rows[k]['text'])} " for k in dict.fromkeys(near)]
+    found = {name: sum(f" {_letters(name)} " in line for line in lines) for name in localities()
+             if _letters(name) and name not in FORM_WORDS}
+    found = {name: n for name, n in found.items() if n}
+    # a short name inside a longer one (מעלה in מעלה אדומים) is the longer one
+    whole = [a for a in found if not any(a != b and f" {_letters(a)} " in f" {_letters(b)} " for b in found)]
+    best = max((found[a] for a in whole), default=0)
+    top = [a for a in whole if found[a] == best]
+    return top[0] if len(top) == 1 else ""
+
+
+def _read_1312a(rows, text, doc):
+    if locality := _locality(rows):
+        doc.details["locality"] = locality
+    for n, row in enumerate(rows):
+        if "מתאריך" not in row["text"]:
+            continue
+        for k in (n, n + 1, n - 1):
+            dates = sorted(_row_dates(rows[k])) if 0 <= k < len(rows) else []
+            if dates and dates[0] <= datetime.date.today():
+                doc.details["locality_from"] = dates[0].isoformat()
+                if len(dates) > 1 and dates[-1] <= datetime.date.today():
+                    doc.details["locality_to"] = dates[-1].isoformat()
+                break
+        break
+    if doc.details.get("locality_from", "")[5:] == "01-01":
+        doc.warnings.append("האישור מתחיל ב-1 בינואר. אם גרתם ביישוב כבר לפני כן, כתבו את התאריך האמיתי, כי הוא משפיע על הזכאות.")
+
+
+def _read_discharge(rows, text, doc):
+    end = _date_near(rows, r"תאריך\s+(?:ה)?שחרור|שוחרר\w*|(?:סיום|תום)\s+(?:ה)?שירות|עד\s+(?:ה)?תאריך")
+    start = _date_near(rows, r"תאריך\s+(?:ה)?גיוס|התגייס\w*|גויס\w*|תחילת\s+(?:ה)?שירות|מתאריך")
+    if end:
+        doc.details.update(discharge_month=str(end.month), discharge_year=str(end.year))
+    m = re.search(r"(?<!\d)(\d{1,2})\s*חודשי\s+שירות|חודשי\s+(?:ה)?שירות\s*:?\s*(\d{1,2})(?!\d|[./-])", text)
+    months = int(m.group(1) or m.group(2)) if m else 0
+    if not months and start and end and start < end:
+        after = end + datetime.timedelta(days=1)          # the last day counts too
+        months = (after.year - start.year) * 12 + after.month - start.month - (after.day < start.day)
+    if months > MAX_REGULAR_SERVICE:
+        doc.warnings.append("תקופת השירות ארוכה משירות סדיר. נספרים רק חודשי השירות הסדיר, ולכן צריך לכתוב את מספרם ידנית.")
+    elif months:
+        doc.details["service_months"] = str(months)
+
+
+DEGREES = [("4", r"תואר\s+שלישי\s+[\"“”״]?ישיר"), ("3", r"תואר\s+שלישי"),
+           ("2", r"תואר\s+(?:אקדמי\s+)?שני|מוסמך|M\.\s?A|M\.\s?Sc|MBA|M\.\s?Ed"),
+           ("1", r"תואר\s+(?:אקדמי\s+)?ראשון|תואר\s+בוגר|בוגר\s+(?:אוניברסיטה|במדעי|ב)|B\.\s?A|B\.\s?Sc|B\.\s?Ed|LL\.\s?B"),
+           ("5", r"תעודת\s+הוראה"), ("6", r"תעודת\s+מקצוע")]
+STUDY_CODES = {"1": "1", "2": "2", "3": "3", "4": "4", "5": "5", "6": "5"}     # as printed on Form 119
+
+
+def _read_studies(rows, text, doc):
+    def degree_in(line):
+        return next((k for k, pattern in DEGREES if re.search(pattern, line)), "")
+    form = re.search(r"תואר\s+אקדמי\s*/\s*תעודת\s+מקצוע", text)
+    if form:            # one line for every kind of degree; only the filled one has a date
+        filled = [(degree_in(r["text"]), d) for r in rows if degree_in(r["text"]) and (d := _past(_row_dates(r)))]
+    else:
+        kinds = {k for r in rows if (k := degree_in(r["text"]))}
+        date = _date_near(rows, r"סיו?ם|סיימה?|השלמת|השלימה?|זכא(?:ות|ית|י)|הוענק")
+        filled = [(kinds.pop() if len(kinds) == 1 else "", date)] if date else []
+    if len(filled) > 1:
+        doc.warnings.append("יש בטופס יותר מתואר אחד. צריך לבחור ידנית את התואר ואת שנת הסיום.")
+    elif filled:
+        degree, date = filled[0]
+        doc.details["study_year"] = str(date.year)
+        if degree:
+            doc.details.update(study_degree=degree, study_code=STUDY_CODES[degree])
+
+
+def _read_activity(rows, text, doc):
+    m = re.search(r"(?<!\d)(\d{1,2})\s*חודשים|(?:מספר\s+)?(?:ה)?חודשים\s*:?\s*(\d{1,2})(?!\d|[./-])", text)
+    if m and 1 <= int(m.group(1) or m.group(2)) <= 12:
+        doc.details["security_months"] = str(int(m.group(1) or m.group(2)))
+
+    def amount(line):
+        found = [parse_amount(t) for t in re.findall(r"(?<![\d./-])\d{1,3}(?:,\d{3})+(?:\.\d\d)?(?![\d/-])|(?<![\d./-])\d{3,6}\.\d\d(?!\d)", line)]
+        return next((a for a in found if a), None)
+    if income := _near(rows, r"סך\s+(?:ה)?הכנסה|(?:ה)?הכנסה|סה[\"״]כ|סך\s+הכו?ל", amount):
+        doc.details["security_income"] = str(int(round(income)))
+
+
+def _read_date(key, label):
+    def read(rows, text, doc):
+        if date := _date_near(rows, label):
+            doc.details[key] = date.isoformat()
+    return read
+
+
+def _read_bank(rows, text, doc):
+    bank = branch = account = ""
+    iban = re.search(r"IL\s*\d{2}(?:\s*\d){19}(?!\d)", text)
+    if iban:
+        digits = re.sub(r"\D", "", iban.group(0))[2:]
+        bank, branch, account = str(int(digits[:3])), str(int(digits[3:6])), digits[6:].lstrip("0")
+    else:
+        whole = re.search(r"(?<![\d/.-])([1-9]\d?)\s*[-/]\s*(\d{1,3})\s*[-/]\s*(\d{4,12})(?![\d/.-])", text)
+        if whole and str(int(whole.group(1))) in BANK_CODES:
+            bank, branch, account = str(int(whole.group(1))), *whole.groups()[1:]
+
+        def number(pattern):
+            return lambda line: (m.group(1) if (m := re.match(r"\D{0,25}?" + pattern, line)) else "")
+        bank = bank or _near(rows, r"(?:מספר|מס['׳]?|קוד|סמל)\s*(?:ה)?בנק", number(r"(\d{1,2})(?![\d/-])")) or ""
+        if bank and str(int(bank)) not in BANK_CODES:
+            bank = ""
+        branch = branch or _near(rows, r"סניף", number(r"(?<!\d)(\d{1,3})(?![\d/])")) or ""
+        account = account or _near(rows, r"(?:מספר|מס['׳]?)\s*(?:ה)?חשבון|(?<![א-ת])(?:ה)?חשבון(?:\s+(?:מספר|מס['׳]?))",
+                                   number(r"(?<!\d)(\d[\d/-]{2,13}\d)(?!\d)")) or ""
+    if not bank:
+        names = {code for name, code in BANKS.items() if re.search(rf"(?:בנק|bank)\s+(?:ה)?{name}|^{name}", text, re.I | re.M)}
+        bank = names.pop() if len(names) == 1 else ""
+    for key, value in (("bank_name", bank and str(int(bank))), ("bank_branch", branch), ("bank_account", re.sub(r"\D", "", account))):
+        if value:
+            doc.details[key] = value
+
+
+READERS = {
+    "form_1312a": _read_1312a, "discharge": _read_discharge, "studies": _read_studies, "activity": _read_activity,
+    "bank_proof": _read_bank,
+    "immigrant": _read_date("aliyah_date", r"תאריך\s+(?:ה)?(?:עליי?ה|כניסה|קבלת\s+(?:ה)?מעמד)|(?:מועד|יום)\s+(?:ה)?עליי?ה|עלת?ה\s+(?:ארצה|לישראל)"),
+    "returning": _read_date("return_date", r"תאריך\s+(?:ה)?(?:חזרה|שיבה|כניסה)|(?:מועד|יום)\s+(?:ה)?(?:חזרה|שיבה)|חזרה?\s+לישראל"),
+}
+
+
+def parse_support(pages, source_file, kind) -> SupportDocument:
+    doc = SupportDocument(source_file=source_file, type=kind)
+    if TYPES[kind]["personal"]:
+        tax_file, doc.employee_id = GenericForm106Parser().extract_ids(pages)
+        doc.id_hints = GenericForm106Parser.extract_id_hints(pages, tax_file)
+    reader = READERS.get(kind)
+    if reader:
+        first = pages[:1]                 # the next pages are explanations or copies
+        reader([r for p in first for r in _rows(p)], "\n".join(p.get("full_text") or "" for p in first), doc)
+        if doc.details:
+            doc.warnings.insert(0, "הפרטים נקראו מהמסמך. כדאי להשוות אותם אליו.")
+        else:
+            doc.warnings.insert(0, "המסמך זוהה, אבל הפרטים לא נקראו ממנו. צריך למלא אותם ידנית.")
+    return doc

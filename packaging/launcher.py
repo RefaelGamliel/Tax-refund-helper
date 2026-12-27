@@ -1,0 +1,144 @@
+# packaging/launcher.py
+# Start of the packaged Windows app: runs the local server, opens the page in the
+# user's browser, and shows a small window whose closing stops everything.
+import os
+import sys
+import threading
+import urllib.request
+import webbrowser
+
+# A fixed address: the browser keeps the user's saved work per address, port included
+HOST, PORT, SPARE_PORTS = "127.0.0.1", 13520, 10
+NAME = "כלי עזר להכנת טופס 135"
+
+
+def bundled(*parts):
+    return os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), *parts)
+
+
+def prepare():
+    if sys.stdout is None:          # a program without a console has nowhere to print
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    ocr = bundled("tesseract", "tesseract.exe")
+    if os.path.exists(ocr):
+        os.environ["TESSERACT_PATH"] = ocr
+        os.environ["TESSDATA_PREFIX"] = bundled("tesseract", "tessdata")
+
+
+def ours(port) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://{HOST}:{port}/api/meta", timeout=1) as r:
+            return b'"support"' in r.read()
+    except Exception:
+        return False
+
+
+def start_server():
+    """(server, port). server is None when the app is already running."""
+    import socket
+
+    import uvicorn
+
+    from webapp.server import app
+    for port in range(PORT, PORT + SPARE_PORTS):
+        with socket.socket() as s:
+            busy = s.connect_ex((HOST, port)) == 0
+        if not busy:
+            server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_config=None, access_log=False,
+                                                   server_header=False, proxy_headers=False))
+            threading.Thread(target=server.run, daemon=True).start()
+            return server, port
+        if ours(port):
+            return None, port
+    raise RuntimeError("no free port")
+
+
+def window(url, server, port):
+    import tkinter as tk
+    root = tk.Tk()
+    root.title(NAME)
+    root.resizable(False, False)
+    font = ("Segoe UI", 11)
+    tk.Label(root, text=NAME, font=("Segoe UI", 13, "bold"), padx=30, pady=12).pack()
+    tk.Label(root, font=font, justify="right", padx=30,
+             text="הכלי פועל, והדף שלו נפתח בדפדפן.\nהשאירו את החלון הזה פתוח כל עוד אתם עובדים.\nהנתונים נשמרים בדפדפן, במחשב הזה בלבד.").pack()
+    row = tk.Frame(root, pady=16)
+    row.pack()
+    tk.Button(row, text="פתיחת הדף", font=font, padx=16, command=lambda: webbrowser.open(url)).pack(side="right", padx=6)
+    tk.Button(row, text="סיום", font=font, padx=16, command=root.destroy).pack(side="right", padx=6)
+
+    def open_when_ready(tries=80):
+        if server.started:
+            webbrowser.open(url)
+        elif tries:
+            root.after(250, open_when_ready, tries - 1)
+    root.after(100, open_when_ready)
+    root.mainloop()
+
+
+def self_test(server, port) -> int:
+    """Used by the build: does the packaged app serve its page, read a scan and fill the form?"""
+    import io
+    import json
+    import time
+    from email.generator import _make_boundary
+    base = f"http://{HOST}:{port}"
+    for _ in range(80):
+        if server.started:
+            break
+        time.sleep(0.25)
+
+    def call(path, data=None, kind="application/json"):
+        with urllib.request.urlopen(urllib.request.Request(base + path, data, {"Content-Type": kind} if data else {}), timeout=90) as r:
+            return r.read()
+    out = {"page": b"app.js" in call("/")}
+    out["pdf"] = call("/api/form135", json.dumps({"year": 2020, "personal": {"first_name": "ישראל"}}).encode())[:4] == b"%PDF"
+    from PIL import Image, ImageDraw, ImageFont
+    picture = Image.new("RGB", (1200, 500), "white")
+    font = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 44)
+    from bidi.algorithm import get_display
+    for n, line in enumerate(("קבלה על תרומה לפי סעיף 46", "עמותת הדוגמה 580000000", "סכום 180.00", "15/03/2020")):
+        ImageDraw.Draw(picture).text((200, 40 + 100 * n), get_display(line), font=font, fill="black")
+    buffer = io.BytesIO()
+    picture.save(buffer, "PNG")
+    mark = _make_boundary().strip("=")
+    body = (f'--{mark}\r\nContent-Disposition: form-data; name="files"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n').encode() \
+        + buffer.getvalue() + f"\r\n--{mark}--\r\n".encode()
+    doc = json.loads(call("/api/documents", body, f"multipart/form-data; boundary={mark}"))[0]
+    out["scan"] = doc["doc_type"] == "donation_receipt" and doc["receipts"][0]["amount"] == 180
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = None
+            for channel in ("chrome", "msedge"):
+                try:
+                    browser = p.chromium.launch(channel=channel)
+                    break
+                except Exception:
+                    continue
+            page = browser.new_page()
+            page.goto(base)
+            out["browser"] = page.locator("#stepper button").count() == 5
+            browser.close()
+    except Exception as e:
+        out["browser"] = type(e).__name__
+    with open(sys.argv[2], "w", encoding="utf-8") as f:
+        json.dump(out, f)
+    return 0 if all(v is True for v in out.values()) else 1
+
+
+def main():
+    prepare()
+    server, port = start_server()
+    url = f"http://{HOST}:{port}"
+    if len(sys.argv) == 3 and sys.argv[1] == "--self-test":
+        sys.exit(self_test(server, port) if server else 1)
+    if server is None:             # a second click on the icon
+        webbrowser.open(url)
+        return
+    window(url, server, port)
+    server.should_exit = True
+
+
+if __name__ == "__main__":
+    main()

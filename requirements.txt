@@ -3,10 +3,12 @@ uvicorn
 python-multipart
 httpx
 pdfplumber
+cryptography>=50
+idna>=3.15
 pytesseract
 pdf2image
 Pillow
-python-dotenv
+python-dotenv>=1.2.2
 python-bidi
 reportlab
 pypdf

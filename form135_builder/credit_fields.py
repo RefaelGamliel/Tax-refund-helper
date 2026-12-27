@@ -4,7 +4,7 @@
 # Positions are in templates/layout_<year>.json under "credit_fields".
 #
 # They are printed on the form and sent to the official simulator
-# (simulator/details.py); the refund estimate does not use them.
+# (simulator/details.py).
 import datetime
 import os
 

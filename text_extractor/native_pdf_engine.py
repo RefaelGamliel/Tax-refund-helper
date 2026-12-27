@@ -5,7 +5,9 @@ import re
 import pdfplumber
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 
-from .errors import PDFPasswordRequired
+from .errors import PDFPasswordRequired, TooManyPages
+
+MAX_PAGES = 100
 
 _CID = re.compile(r"\(cid:\d+\)")
 _PRIVATE_USE = re.compile(r"[\ue000-\uf8ff\ufffd]")
@@ -57,6 +59,8 @@ def extract_text_from_native_pdf(pdf_path, password=None):
     pages = []
     try:
         with open_pdf(pdf_path, password) as pdf:
+            if len(pdf.pages) > MAX_PAGES:
+                raise TooManyPages(len(pdf.pages))
             for i, page in enumerate(pdf.pages):
                 page_text = page.extract_text() or ""
                 words_data = [
@@ -67,7 +71,7 @@ def extract_text_from_native_pdf(pdf_path, password=None):
                               "width": float(page.width),
                               "scan": any(im["width"] * im["height"] > 0.8 * float(page.width) * float(page.height)
                                           for im in page.images)})
-    except PDFPasswordRequired:
+    except (PDFPasswordRequired, TooManyPages):
         raise
     except Exception as e:
         if _is_password_error(e):

@@ -14,9 +14,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 from dotenv import load_dotenv
 
+from .errors import TooManyPages
+
 load_dotenv()  # Load environment variables from .env file
 os.environ.setdefault("OMP_THREAD_LIMIT", "1")   # pages run in parallel, so each process needs one thread
 
+
+MAX_OCR_PAGES = 60
+MAX_SIDE = 5000      # pixels; an A4 page has 3508
 
 # Tesseract adds invisible direction marks to Hebrew words, which break text matching
 _DIRECTION_MARKS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
@@ -101,7 +106,10 @@ def _render_with_pdfium(pdf_path, password=None, scale=300 / 72):
     import pypdfium2 as pdfium
     pdf = pdfium.PdfDocument(pdf_path, password=password or None)
     try:
-        return [pdf[i].render(scale=scale).to_pil() for i in range(len(pdf))]
+        if len(pdf) > MAX_OCR_PAGES:
+            raise TooManyPages(len(pdf))
+        # a page may declare any size at all, so its picture is limited
+        return [page.render(scale=min(scale, MAX_SIDE / max(*page.get_size(), 1))).to_pil() for page in pdf]
     finally:
         pdf.close()
 
@@ -133,7 +141,7 @@ def extract_text_from_pdf(pdf_path, password=None):
 
 def extract_text_from_image(image_path):
     from PIL import Image
-    with Image.open(image_path) as img:
+    with Image.open(image_path, formats=("JPEG", "PNG")) as img:
         return [process_image_to_data(img, page_num=1)]
 
 

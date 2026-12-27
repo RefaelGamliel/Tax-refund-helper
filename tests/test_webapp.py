@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from tests.synthetic_docs import make_donation_receipt, make_form_106
 from webapp.server import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1")
 
 
 def test_index_and_meta():
@@ -31,9 +31,8 @@ def test_full_flow(tmp_path):
         "receipts": [{"source_file": "r.pdf", "amount": receipt["amount"], "date": receipt["date"]}],
         "personal": {"first_name": "ישראל", "last_name": "ישראלי", "id_number": "000000018"},
     }
-    est = client.post("/api/estimate", json=body).json()
-    assert est["estimate"]["refund"] == 2456
-    assert est["donations"]["credit"] == 840
+    totals = client.post("/api/donations", json=body).json()
+    assert (totals["total"], totals["via_employer"]) == (1800, 600)
     pdf = client.post("/api/form135", json=body)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
     assert pdf.headers["x-form-mode"] == "official_adapted"
@@ -102,8 +101,8 @@ def test_each_spouses_receipts_go_to_their_own_code(monkeypatch):
                          {"owner": "spouse", "amount": 70, "date": "01/03/2019"}]}
     client.post("/api/simulator", json=body)
     assert (sent[0][1]["037"], sent[0][1]["237"]) == (600, 900)
-    d = client.post("/api/estimate", json=body).json()["donations"]
-    assert (d["total"], d["spouse_total"], d["credit"], len(d["excluded"])) == (500, 900, 210, 1)
+    d = client.post("/api/donations", json=body).json()
+    assert (d["total"], d["spouse_total"], len(d["excluded"])) == (500, 900, 1)
     pdf = client.post("/api/form135", json=body)
     assert pdf.status_code == 200 and not {"037", "237"} & set(pdf.headers["x-missing-codes"].split(", "))
     body["personal"]["marital_status"] = "רווק/ה"

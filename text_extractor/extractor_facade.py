@@ -2,7 +2,7 @@
 # Single entry point for text extraction, regardless of file type.
 import os
 
-from .errors import PDFPasswordRequired
+from .errors import PDFPasswordRequired, TooManyPages
 from .hebrew import normalize_pages
 from .native_pdf_engine import extract_text_from_native_pdf, garbled_ratio, scrambled_ratio
 from .ocr_engine import extract_text_from_image, extract_text_from_pdf
@@ -38,10 +38,10 @@ def extract_text_from_file(file_path, password=None):
     elif extension == ".pdf":
         try:
             pages = extract_text_from_native_pdf(file_path, password)
-        except PDFPasswordRequired:
+        except (PDFPasswordRequired, TooManyPages):
             raise
         except Exception as e:
-            print(f"Native PDF extraction failed ({e}); trying OCR...")
+            print(f"Native PDF extraction failed ({type(e).__name__}); trying OCR...")
             pages = []
         if _is_empty(pages) or _is_garbled(pages):
             print("PDF has no usable text layer (scanned or unmapped fonts). Using OCR...")

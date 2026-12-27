@@ -2,6 +2,8 @@
 # Decides what kind of document an uploaded file is, from its extracted text.
 import re
 
+from form135_builder.support_parser import TYPES as SUPPORT, detect
+
 FORM_106 = "form_106"
 DONATION_RECEIPT = "donation_receipt"
 PAYSLIP = "payslip"
@@ -14,7 +16,10 @@ LABELS_HE = {
     PAYSLIP: "תלוש שכר",
     ID_APPENDIX: "ספח ת.ז.",
     UNKNOWN: "לא מזוהה",
+    **{key: t["he"] for key, t in SUPPORT.items()},
 }
+# a score that leaves no doubt; below it, a supporting document is looked for first
+CERTAIN = {FORM_106: 4, DONATION_RECEIPT: 3, PAYSLIP: 3, ID_APPENDIX: 3}
 
 
 def _score(text, patterns):
@@ -39,4 +44,8 @@ def classify(pages) -> str:
     text = "\n".join(p.get("full_text") or "" for p in pages)
     scores_ = scores(text)
     best = max(scores_, key=scores_.get)
+    if scores_[best] < CERTAIN[best] and not re.search(r"טופס\s*106(?!\d)", text):
+        support = detect(text)
+        if support:
+            return support
     return best if scores_[best] >= 2 else UNKNOWN

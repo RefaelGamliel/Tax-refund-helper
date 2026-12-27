@@ -23,27 +23,22 @@ from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField
 from form135_builder.form_106_parser import GenericForm106Parser
 from form135_builder.signature import SignatureError, clean_signature, data_url, decode_png
 from form135_builder.section_46_validator import summarize_donations
-from form135_builder.tax_calculator import estimate_refund
-from form135_builder.tax_years import RESIDENT_BASE_CREDIT_POINTS, TAX_YEARS, supported_years, within_refund_window
+from form135_builder.tax_years import TAX_YEARS, supported_years, within_refund_window
 from orchestrator import document_classifier as dc
 from orchestrator.pipeline import ProcessedDocument, process_file
+from webapp.security import LocalOnly
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 MAX_SIGNATURE = 20_000_000
+MAX_DOCUMENT = 40_000_000
 ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
 ISSUERS_HE = {"generic": "כללי", "hilan": "חילן", "malam_team": "מלם-תים",
               "michpal": "מיכפל", "synel": "סינאל"}
 
-app = FastAPI(title="Tax Refund Helper")
+# no API pages: they load scripts from another site
+app = FastAPI(title="Tax Refund Helper", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(LocalOnly)     # also keeps the browser from showing the page from before an update
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
-
-
-@app.middleware("http")
-async def always_current(request, call_next):
-    """Without this the browser may keep showing the page from before an update."""
-    response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
-    return response
 
 
 @app.get("/")
@@ -89,8 +84,8 @@ def meta():
         "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
         "checkboxes": CHECKBOX_GROUPS,
         "credits": credit_meta(),
+        "support": dc.SUPPORT,
         "amounts": AMOUNT_GROUPS, "localities": localities(),
-        "base_credit_points": RESIDENT_BASE_CREDIT_POINTS,
     }
 
 
@@ -105,16 +100,21 @@ async def documents(files: list[UploadFile] = File(...), password: str = Form(""
             results.append({"source_file": name, "doc_type": dc.UNKNOWN, "doc_type_he": "סוג קובץ לא נתמך",
                             "error": "ניתן להעלות PDF או תמונה (JPG/PNG) בלבד"})
             continue
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-            tmp.write(await f.read())
-            path = tmp.name
+        content = await f.read(MAX_DOCUMENT + 1)
+        if len(content) > MAX_DOCUMENT:
+            results.append({"source_file": name, "doc_type": dc.UNKNOWN, "doc_type_he": "קובץ גדול מדי",
+                            "error": f"הקובץ גדול מ-{MAX_DOCUMENT // 1_000_000} מ\"ב. אפשר לפצל אותו או לסרוק באיכות נמוכה יותר"})
+            continue
+        fd, path = tempfile.mkstemp(suffix=ext)      # readable by this user only
         try:
+            with os.fdopen(fd, "wb") as tmp:
+                tmp.write(content)
             forced = doc_type if doc_type in dc.LABELS_HE and doc_type != dc.UNKNOWN else None
             try:
                 doc = process_file(path, forced_type=forced, display_name=name, password=password or None)
             except Exception as e:  # parser bug: report it instead of failing the whole request
                 doc = ProcessedDocument(source_file=name, doc_type=forced or dc.UNKNOWN,
-                                        error=f"שגיאה בניתוח הקובץ: {e}", error_code="parse_error")
+                                        error=f"שגיאה בניתוח הקובץ ({type(e).__name__})", error_code="parse_error")
         finally:
             os.unlink(path)
         item = {"source_file": name, "doc_type": doc.doc_type,
@@ -133,6 +133,9 @@ async def documents(files: list[UploadFile] = File(...), password: str = Form(""
             a = doc.parsed
             item["id_appendix"] = {"personal": a.personal, "spouse": a.spouse, "children": a.children,
                                    "warnings": a.warnings}
+        elif doc.doc_type in dc.SUPPORT and doc.parsed:
+            s = doc.parsed
+            item["support"] = {"details": s.details, "employee_id": s.employee_id, "id_hints": s.id_hints, "warnings": s.warnings}
         results.append(item)
     return results
 
@@ -159,7 +162,6 @@ class CalcIn(BaseModel):
     year: int
     employers: list[EmployerIn] = []
     receipts: list[ReceiptIn] = []
-    extra_points: float = 0
     personal: dict[str, str] = {}
     checks: list[str] = []
     credits: dict[str, str] = {}
@@ -190,36 +192,26 @@ def _build(req: CalcIn):
     receipts = [DonationReceipt(source_file=r.source_file or "הזנה ידנית", amount=Decimal(str(r.amount)),
                                 date=r.date, tax_year=_year_of(r.date), owner=r.owner)
                 for r in req.receipts if r.include and r.amount]
-    own = [e for e in employers if e.owner == "filer"]     # the estimate covers the filer only
+    own = [e for e in employers if e.owner == "filer"]
     income = sum((e.amount("taxable_income") for e in own), Decimal(0))
-    withheld = sum((e.amount("tax_withheld") for e in own), Decimal(0))
     via_employer = sum((e.amount("donations_106") for e in own), Decimal(0))
     summary = summarize_donations([r for r in receipts if r.owner == "filer"], req.year, income, via_employer)
     spouse_donations = summarize_donations([r for r in receipts if r.owner == "spouse"], req.year)
-    est = estimate_refund(req.year, income, withheld,
-                          credit_points=RESIDENT_BASE_CREDIT_POINTS + req.extra_points,
-                          donation_credit=summary.credit)
-    return employers, summary, est, via_employer, spouse_donations
+    return employers, summary, via_employer, spouse_donations
 
 
-@app.post("/api/estimate")
-def estimate(req: CalcIn):
-    _, s, est, via_employer, theirs = _build(req)
+@app.post("/api/donations")
+def donations(req: CalcIn):
+    """Totals of the receipts. The refund itself is calculated only by the official simulator."""
+    _, s, via_employer, theirs = _build(req)
     notes = list(s.notes)
     if theirs.total:
         if not s.total and not via_employer:
             notes = []        # "below the minimum" would be about an empty list
-        notes.append(f"קבלות של בן/בת הזוג ({theirs.total:,.0f} ₪) נרשמות בקוד 237, ולא נכללות בהערכה הזו")
+        notes.append(f"קבלות של בן/בת הזוג ({theirs.total:,.0f} ₪) נרשמות בנפרד, בקוד 237")
     return {
-        "donations": {"total": _num(s.total), "via_employer": _num(via_employer), "eligible": _num(s.eligible),
-                      "credit": _num(s.credit), "notes": notes, "spouse_total": _num(theirs.total),
-                      "excluded": [{"source_file": r.source_file, "reason": why} for r, why in s.excluded + theirs.excluded]},
-        "estimate": {"income": _num(est.income), "gross_tax": _num(est.gross_tax), "surtax": _num(est.surtax),
-                     "credit_points": est.credit_points, "credit_points_value": _num(est.credit_points_value),
-                     "donation_credit": _num(est.donation_credit), "tax_due": _num(est.tax_due),
-                     "tax_withheld": _num(est.tax_withheld), "refund": _num(est.refund),
-                     "verified": est.verified_params,
-                     "brackets": [{k: _num(v) for k, v in b.items()} for b in est.breakdown]},
+        "total": _num(s.total), "via_employer": _num(via_employer), "notes": notes, "spouse_total": _num(theirs.total),
+        "excluded": [{"source_file": r.source_file, "reason": why} for r, why in s.excluded + theirs.excluded],
     }
 
 
@@ -243,11 +235,11 @@ async def signature(file: UploadFile = File(...)):
 
 @app.post("/api/form135")
 def form135(req: Form135In):
-    employers, s, est, _, theirs = _build(req)
+    employers, s, _, theirs = _build(req)
     known = PersonalDetails.__dataclass_fields__
     personal = PersonalDetails(**{k: v for k, v in req.personal.items() if k in known})
     try:
-        data = build_form135_data(req.year, personal, employers, s, est, checks=req.checks,
+        data = build_form135_data(req.year, personal, employers, s, checks=req.checks,
                                   credits=req.credits, amounts=req.amounts, spouse_donations=theirs)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -269,7 +261,7 @@ def open_official_simulator(req: CalcIn):
     No names, ID numbers, contact, home address or bank details."""
     from simulator import official
     from simulator.details import build_details, manual_reminders
-    employers, s, est, _, theirs = _build(req)
+    employers, s, _, theirs = _build(req)
     status = req.personal.get("marital_status", "")
     try:
         data = build_form135_data(req.year, PersonalDetails(marital_status=status), employers, s,
@@ -316,6 +308,8 @@ def install_playwright():
 def install_browser():
     """Downloads Playwright's Chromium, for computers without Google Chrome."""
     import subprocess
+    if getattr(sys, "frozen", False):      # the installed app has no Python of its own to run this with
+        return {"ok": False}
     proc = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"],
                           capture_output=True, text=True, timeout=900)
     return {"ok": proc.returncode == 0, "output": (proc.stdout + proc.stderr)[-1500:]}

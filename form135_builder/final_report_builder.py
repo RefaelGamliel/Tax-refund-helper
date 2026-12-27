@@ -39,14 +39,13 @@ class Form135Data:
     code_labels: dict = field(default_factory=dict)  # "158" -> Hebrew description
     employers: list = field(default_factory=list)   # [{name, tax_file, income, tax}]
     sources: dict = field(default_factory=dict)     # "158" -> ["file: value", ...]
-    estimate: dict = field(default_factory=dict)
     checks: list = field(default_factory=list)      # boxes to mark, keys from checkboxes.py
     credits: dict = field(default_factory=dict)     # numbers and dates, keys from credit_fields.py
     sign_date: str = ""                             # yyyy-mm-dd, the date the form was filled
     signatures: dict = field(default_factory=dict)  # "filer" / "spouse" -> PNG bytes
 
 
-def build_form135_data(tax_year, personal, employers, donation_summary=None, estimate=None, checks=(),
+def build_form135_data(tax_year, personal, employers, donation_summary=None, checks=(),
                        credits=None, amounts=None, spouse_donations=None):
     data = Form135Data(tax_year=tax_year,
                        personal=asdict(personal) if hasattr(personal, "__dataclass_fields__") else dict(personal))
@@ -78,9 +77,6 @@ def build_form135_data(tax_year, personal, employers, donation_summary=None, est
     for code, amount in applicable_amounts(amounts, married, tax_year).items():
         data.codes[code] = amount
         data.code_labels[code] = AMOUNT_ROWS[code][0]["he"]
-    if estimate is not None:
-        data.estimate = {"tax_due": estimate.tax_due, "withheld": estimate.tax_withheld,
-                         "refund": estimate.refund}
     return data
 
 
@@ -153,13 +149,6 @@ def render_summary_pdf(data: Form135Data) -> bytes:
         for src in data.sources.get(code, []):
             line(f"מקור: {src}", 8, 12, right - 15)
         y -= 4
-
-    if data.estimate:
-        y -= 8
-        line("הערכת החזר (משוערת, לא מחייבת)", 13, 20)
-        e = data.estimate
-        line(f"מס שנוכה: {e['withheld']:,.0f} | מס מחושב: {e['tax_due']:,.0f} | "
-             f"{'החזר' if e['refund'] >= 0 else 'חוב'} משוער: {abs(e['refund']):,.0f} ₪", 10, 16)
 
     y -= 10
     line("הכלי הוא עזר בלבד ואינו ייעוץ מס. יש לבדוק את כל הנתונים לפני ההגשה.", 8, 12)

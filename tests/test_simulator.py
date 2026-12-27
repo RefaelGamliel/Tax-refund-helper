@@ -57,6 +57,7 @@ def test_second_click_replaces_session(monkeypatch):
 
     monkeypatch.setattr(official, "_launch", _launch_browser)
     monkeypatch.setattr(official, "MAIN_URL", "file://" + FIXTURE)
+    monkeypatch.setattr(official, "_calculate", lambda *a: None)      # the saved page has no server behind it
 
     def wait_for(status, timeout=20):
         end = time.time() + timeout
@@ -162,7 +163,7 @@ def test_api_sends_details_without_identifying_data(monkeypatch):
                          "phone": "0500000000", "bank_account": "123456", "marital_status": "רווק/ה",
                          "birth_date": "1990-05-17", "sex": "זכר"},
             "checks": ["code_026", "household_no"], "credits": {"children_260_3": "2"}}
-    client = TestClient(srv.app)
+    client = TestClient(srv.app, base_url="http://127.0.0.1")
     assert client.post("/api/simulator", json=body).json()["started"]
     assert sent["args"][4]["checks"] == ["code_026", "household_no"]
     text = repr(sent["args"])

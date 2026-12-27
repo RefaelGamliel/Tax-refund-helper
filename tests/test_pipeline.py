@@ -7,7 +7,6 @@ from form135_builder.final_report_builder import build_form135_data, render_form
 from form135_builder.form_106_parser import israeli_id_valid
 from form135_builder.models import PersonalDetails
 from form135_builder.section_46_validator import summarize_donations
-from form135_builder.tax_calculator import estimate_refund
 from orchestrator import document_classifier as dc
 from orchestrator.pipeline import process_file
 from text_extractor.hebrew import fix_word, looks_reversed
@@ -82,24 +81,12 @@ def test_donation_summary(receipt):
     assert small.credit == 0 and small.notes
 
 
-def test_tax_estimate():
-    # 2024: first bracket 84,120 @10% = 8,412; 2.25 points * 242 * 12 = 6,534
-    est = estimate_refund(2024, Decimal(84120), Decimal(3000))
-    assert est.gross_tax == Decimal(8412)
-    assert est.credit_points_value == Decimal(6534)
-    assert est.tax_due == Decimal(1878)
-    assert est.refund == Decimal(1122)
-    assert estimate_refund(2024, Decimal(0), Decimal(0)).tax_due == 0
-
-
 def test_end_to_end_pdf(form106, receipt):
     emp = process_file(form106).parsed
     rec = process_file(receipt).parsed
     s = summarize_donations([rec], 2024, emp.amount("taxable_income"), emp.amount("donations_106"))
-    est = estimate_refund(2024, emp.amount("taxable_income"), emp.amount("tax_withheld"),
-                          donation_credit=s.credit)
     data = build_form135_data(2024, PersonalDetails(first_name="ישראל", last_name="ישראלי"),
-                              [emp], s, est)
+                              [emp], s)
     assert data.codes["158"] == Decimal(185432)
     assert data.codes["042"] == Decimal(21560)
     assert data.codes["037"] == Decimal(600) + Decimal("1800.00")
@@ -119,7 +106,7 @@ def test_end_to_end_pdf(form106, receipt):
 def test_summary_when_no_template(monkeypatch):
     from form135_builder import official_form
     monkeypatch.setattr(official_form, "available_templates", lambda: [])
-    data = build_form135_data(2024, PersonalDetails(), [], None, None)
+    data = build_form135_data(2024, PersonalDetails(), [], None)
     pdf, mode = render_form135(data)
     assert mode == "summary" and pdf.startswith(b"%PDF")
 

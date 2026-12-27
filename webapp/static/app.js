@@ -14,15 +14,14 @@ const state = {
   receipts: [],    // {id, docId, source_file, institution_number, date, amount, include}
   year: null,
   yearTouched: false,
-  extraPoints: null,
   checks: new Set(),   // Form 135 boxes marked by the user
   credits: {},         // credit-point numbers and dates, by key
   amounts: {},         // extra Form 135 amounts, by code
   children: [],        // {id, docId, birth_date, place}
-  otherExtraPoints: null,   // the extra points typed for the other spouse, kept while the couple is swapped
   autoId: "",          // filer ID copied from a 106: a guess until the user or an appendix confirms it
   signatures: {},      // "filer" / "spouse" -> cleaned PNG; only the PDF request carries them
-  calc: null,
+  calc: null,          // totals of the receipts
+  sim: null,           // {result, partial, inputs, time}: the last calculation of the official simulator
 };
 let nextId = 1;
 
@@ -89,6 +88,8 @@ function renderStepper() {
     b.onclick = () => go(n);
     nav.appendChild(b);
   });
+  $("#prevStep").style.visibility = state.step === 1 ? "hidden" : "";
+  $("#nextStep").style.visibility = state.step === 5 ? "hidden" : "";
 }
 
 function go(n) {
@@ -96,18 +97,16 @@ function go(n) {
   $$(".step").forEach((s) => (s.hidden = Number(s.dataset.step) !== state.step));
   renderStepper();
   renderCouple();
-  if (state.step === 1) renderDocs();
+  renderDocs();
   if (state.step === 2) renderIncome();
   if (state.step === 3) renderDonations();
-  if (state.step === 4) { renderChildren(); renderCredits(); }
+  if (state.step === 4) { renderChildren(); renderCredits(); renderBank(); }
   if (state.step === 5) renderSummary();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-document.addEventListener("click", (e) => {
-  if (e.target.matches("[data-next]")) go(state.step + 1);
-  if (e.target.matches("[data-prev]")) go(state.step - 1);
-});
+$("#nextStep").onclick = () => go(state.step + 1);
+$("#prevStep").onclick = () => go(state.step - 1);
 
 // ---------- 1. documents ----------
 const dz = $("#dropzone");
@@ -119,10 +118,11 @@ $("#fileInput").addEventListener("change", (e) => { upload([...e.target.files]);
 // A file dropped beside a drop area would replace the page with the file
 for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
 
-async function upload(files) {
+// hint: the area the files were dropped on, used when the kind of document is not recognized
+async function upload(files, hint = "") {
   const hashes = await Promise.all(files.map(fileHash));
   await Promise.all(files.map((f, i) => {
-    const doc = { id: nextId++, name: f.name, file: f, hash: hashes[i], status: "loading" };
+    const doc = { id: nextId++, name: f.name, file: f, hash: hashes[i], hint, status: "loading" };
     const same = state.docs.find((d) => doc.hash && d.hash === doc.hash && d.error_code !== "duplicate");
     state.docs.push(doc);
     if (!same) return sendDoc(doc);
@@ -181,7 +181,8 @@ $("#viewerClose").onclick = () => $("#viewer").close();
 async function sendDoc(doc, opts = {}) {
   state.employers = state.employers.filter((e) => e.docId !== doc.id);
   state.receipts = state.receipts.filter((r) => r.docId !== doc.id);
-  Object.assign(doc, { status: "loading", doc_type: "", payslip: null, error: "", error_code: "", warnings: [], summary: "" });
+  dropSupport(doc);
+  Object.assign(doc, { status: "loading", doc_type: "", payslip: null, support: null, error: "", error_code: "", warnings: [], summary: "" });
   renderDocs();
   const body = new FormData();
   body.append("files", doc.file);
@@ -191,6 +192,8 @@ async function sendDoc(doc, opts = {}) {
     const res = await fetch("/api/documents", { method: "POST", body });
     if (!res.ok) throw new Error(`שגיאת שרת (${res.status}): ${(await res.text()).slice(0, 200)}`);
     const [item] = await res.json();
+    if (item.error_code === "unknown_type" && !opts.doc_type && (doc.hint === "donation_receipt" || state.meta.support[doc.hint]))
+      return sendDoc(doc, { ...opts, doc_type: doc.hint });
     const badges = { password_required: "מוגן בסיסמה", wrong_password: "מוגן בסיסמה",
                      ocr_unavailable: "קובץ סרוק", unreadable: "לא נקרא" };
     Object.assign(doc, { status: "done", doc_type: item.doc_type, doc_type_he: badges[item.error_code] || item.doc_type_he,
@@ -218,6 +221,10 @@ async function sendDoc(doc, opts = {}) {
       doc.payslip = { owner: "", ...item.payslip };
     } else if (item.id_appendix) {
       applyAppendix(doc, item.id_appendix);
+    } else if (item.support) {
+      const { warnings, ...support } = item.support;
+      doc.support = { owner: "", applied: "", ...support };
+      doc.warnings = warnings;
     }
   } catch (err) {
     const msg = err instanceof TypeError ? "אין חיבור לשרת. ודאו שהחלון של python -m webapp עדיין פתוח." : String(err.message || err);
@@ -227,6 +234,14 @@ async function sendDoc(doc, opts = {}) {
   autoYear();
   fillNames();
   renderDocs();
+  if (state.step > 1) refreshStep();
+}
+
+// The open step again, after a document that was uploaded in it has been read
+function refreshStep() {
+  const focused = document.activeElement?.name;
+  ({ 2: renderIncome, 3: renderDonations, 4: () => { renderChildren(); renderCredits(); renderBank(); }, 5: renderSummary })[state.step]?.();
+  if (focused && !document.activeElement?.name) $(`#personalForm [name="${focused}"], .credits [name="${focused}"]`)?.focus();
 }
 
 function docActions(d) {
@@ -248,6 +263,9 @@ function docActions(d) {
     box.querySelectorAll("button").forEach((b) => {
       b.onclick = () => sendDoc(d, { doc_type: b.dataset.t, password: d.password });
     });
+    if (d.doc_type !== "payslip") box.append(supportTypeSelect(d));
+  } else if (supportType(d)) {
+    box.append(supportTypeSelect(d));
   } else {
     return null;
   }
@@ -394,7 +412,7 @@ function peopleCard() {
   const card = document.createElement("section");
   card.className = "doc-group people";
   card.innerHTML = `<h3>${people.length > 1 ? "מי בן הזוג הרשום (מגיש הבקשה)?" : "מי זה?"}</h3>
-    <p class="muted small empty">האנשים האלה מופיעים בטפסים. בחירה אחת תשייך את כל המסמכים שלהם.</p>`;
+    <p class="muted small empty">האנשים האלה מופיעים בטפסים. בחירה אחת תשייך את כל המסמכים שלהם. בן הזוג הרשום הוא מגיש הבקשה, ו"בן/בת הזוג" הוא בן הזוג השני.</p>`;
   const open = confirmedIds();
   for (const p of people) {
     const row = document.createElement("div");
@@ -499,7 +517,88 @@ function applyAppendix(doc, a) {
   fillNames();
 }
 
+// ---------- supporting documents ----------
+// Their details go to the same fields the user can fill by hand, and only to empty ones.
+const DETAILS_HE = { bank_name: "בנק", bank_branch: "סניף", bank_account: "חשבון", locality: "יישוב", locality_from: "מתאריך", locality_to: "עד תאריך",
+  discharge_month: "חודש השחרור", discharge_year: "שנת השחרור", service_months: "חודשי שירות", study_year: "שנת סיום הלימודים",
+  study_degree: "סוג התואר", study_code: "קוד", security_income: "הכנסה", security_months: "חודשים", aliyah_date: "תאריך העלייה", return_date: "תאריך החזרה" };
+const supportType = (d) => state.meta.support[d.doc_type];
+const supportOwner = (d) => (supportType(d)?.personal ? ownerOf(d.support).owner : "filer");
+
+function detailField(key, owner) {
+  const input = $("#bankForm").elements[key];
+  if (input) return { get: () => input.value.trim(), set: (v) => { input.value = v; } };
+  const name = (owner === "spouse" ? "spouse_" : "") + key;
+  return { get: () => state.credits[name] || "", set: (v) => { if (v) state.credits[name] = v; else delete state.credits[name]; } };
+}
+
+function dropSupport(d) {
+  if (!d?.support?.applied) return;
+  for (const [key, value] of Object.entries(d.support.details)) {
+    const field = detailField(key, d.support.applied);
+    if (field.get() === value) field.set("");      // what the user corrected stays
+  }
+  d.support.applied = "";
+}
+
+function syncSupport() {
+  for (const d of state.docs) {
+    if (!d.support) continue;
+    const owner = supportOwner(d);
+    if (owner === d.support.applied) continue;
+    dropSupport(d);
+    d.support.applied = owner;
+    if (!owner) continue;
+    const fields = Object.entries(d.support.details).map(([key, value]) => [detailField(key, owner), value]);
+    // two documents of the same kind: the details of one are not mixed with the other's
+    if (fields.every(([field, value]) => !field.get() || field.get() === value)) for (const [field, value] of fields) field.set(value);
+  }
+}
+
+const showDetail = (key, value) => (/^\d{4}-\d\d-\d\d$/.test(value) ? value.split("-").reverse().join("/")
+  : key === "study_degree" ? state.meta.credits.rows.flatMap((r) => (r.keys.includes(key) ? r.options : [])).find((o) => o.value === value)?.he || value
+  : key === "security_income" ? fmt(Number(value)) : value);
+
+function supportSummary(d) {
+  const parts = Object.entries(d.support.details).map(([key, value]) => `${DETAILS_HE[key]}: ${showDetail(key, value)}`);
+  const other = d.support.applied && Object.entries(d.support.details).some(([key, value]) => detailField(key, d.support.applied).get() !== value);
+  return parts.join(" · ") + (other ? " · בטופס רשומים פרטים אחרים, ולכן אלה לא הועתקו לשם" : "");
+}
+
+function supportTypeSelect(d) {
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", `סוג המסמך ${d.name}`);
+  select.innerHTML = `<option value="">${supportType(d) ? "לשינוי סוג המסמך" : "אישור או מסמך אחר"}</option>${Object.entries(state.meta.support).filter(([k]) => k !== d.doc_type).map(([k, t]) => `<option value="${k}">${esc(t.he)}</option>`).join("")}`;
+  select.onchange = () => { if (select.value) sendDoc(d, { doc_type: select.value, password: d.password }); };
+  return select;
+}
+
+// Upload areas inside the steps; each shows only the documents that belong there
+const AREAS = {
+  donation_receipt: (d) => d.hint === "donation_receipt" && (d.status === "loading" || d.error || d.doc_type !== "donation_receipt"),   // the others are in the table
+  bank_proof: (d) => d.doc_type === "bank_proof" || (d.hint === "bank_proof" && !supportType(d)),
+  support: (d) => (supportType(d) && d.doc_type !== "bank_proof") || (d.hint === "support" && (d.status === "loading" || d.error)),
+  summary: (d) => d.hint === "summary" && (d.status === "loading" || d.error),
+};
+
+for (const area of $$(".drop-area")) {
+  area.innerHTML = `<label class="dropzone small-zone"><input type="file" multiple accept=".pdf,.jpg,.jpeg,.png" hidden><span>⬆ ${esc(area.dataset.text)}</span><span class="muted small">גרירה לכאן או לחיצה לבחירה</span></label><div data-docs></div>`;
+  const zone = $("label", area), input = $("input", area);
+  input.onchange = () => { upload([...input.files], area.dataset.area); input.value = ""; };
+  zone.ondragover = (e) => { e.preventDefault(); zone.classList.add("over"); };
+  zone.ondragleave = () => zone.classList.remove("over");
+  zone.ondrop = (e) => { e.preventDefault(); zone.classList.remove("over"); upload([...e.dataTransfer.files], area.dataset.area); };
+}
+
+function renderAreas() {
+  for (const area of $$(".drop-area")) {
+    const docs = state.docs.filter(AREAS[area.dataset.area]);
+    $("[data-docs]", area).replaceChildren(docs.length ? docItems(docs) : "");
+  }
+}
+
 function removeDoc(id) {
+  dropSupport(state.docs.find((d) => d.id === id));
   state.children = state.children.filter((c) => c.docId !== id);
   syncChildren();
   state.docs = state.docs.filter((d) => d.id !== id);
@@ -507,6 +606,7 @@ function removeDoc(id) {
   state.receipts = state.receipts.filter((r) => r.docId !== id);
   autoYear();
   renderDocs();
+  if (state.step > 1) refreshStep();
 }
 
 const pagesOf = (r) => (r.pages?.length > 1 ? `עמודים ${r.pages[0]}–${r.pages.at(-1)}` : r.pages?.length ? `עמוד ${r.pages[0]}` : "");
@@ -520,6 +620,7 @@ function docSummary(d) {
   const e = state.employers.find((x) => x.docId === d.id);
   if (e) return `${e.employer_name || "שם המעסיק לא זוהה"} · שנת ${e.tax_year ?? "לא זוהתה"} · פורמט ${e.issuer_he}`;
   if (d.payslip) return `${d.payslip.employer_name || "שם המעסיק לא זוהה"}${d.payslip.tax_year ? ` · שנת ${d.payslip.tax_year}` : ""}`;
+  if (d.support) return supportSummary(d);
   return d.summary;
 }
 
@@ -532,7 +633,7 @@ const receiptOwnerNote = (r) => {
 function docOwner(d) {
   const own = state.receipts.filter((r) => r.docId === d.id);
   if (own.length) return own.length === 1 ? receiptOwnerNote(own[0]) : "";
-  const emp = state.employers.find((e) => e.docId === d.id);
+  const emp = state.employers.find((e) => e.docId === d.id) || (supportType(d)?.personal && d.support);
   if (!emp) return "";
   const { owner } = ownerOf(emp);
   return owner ? ` · ${donorLabel(owner)}` : " · עוד לא ידוע של מי הטופס";
@@ -546,10 +647,13 @@ const DOC_GROUPS = [
   { title: "תלושי שכר", type: "payslip" },
   { title: "קבלות על תרומות", type: "donation_receipt", empty: "עוד לא הועלו קבלות." },
   { title: "ספח תעודת זהות", type: "id_appendix", empty: "עוד לא הועלה ספח." },
+  { title: "אישורים ומסמכים נלווים", has: (d) => d.status === "done" && supportType(d), empty: "עוד לא הועלו אישורים." },
 ];
 const groupOf = (d) => DOC_GROUPS.find((g) => (g.has ? g.has(d) : d.status === "done" && d.doc_type === g.type));
 
 function renderDocs() {
+  syncSupport();
+  renderAreas();
   const box = $("#docList");
   $("#noDocsHint").hidden = state.docs.length > 0;
   box.innerHTML = "";
@@ -571,7 +675,7 @@ function renderDocs() {
 }
 
 // Whose Form 106 or payslip a document is; undefined for the other kinds
-const ownedPart = (d) => d.payslip || state.employers.find((e) => e.docId === d.id);
+const ownedPart = (d) => d.payslip || (supportType(d)?.personal && d.support) || state.employers.find((e) => e.docId === d.id);
 const docOwnerKey = (d) => (ownedPart(d) ? ownerOf(ownedPart(d)).owner : d.doc_type === "form_106" || d.doc_type === "payslip" ? "" : undefined);
 
 // One area for each spouse, and one for documents still waiting for a choice
@@ -630,7 +734,7 @@ function docItems(docs) {
       owner.setAttribute("aria-label", `של מי המסמך ${d.name}`);
       owner.innerHTML = `<option value="">של מי המסמך?</option><option value="filer">${esc(donorLabel("filer"))}</option><option value="spouse">${esc(donorLabel("spouse"))}</option>`;
       owner.value = docOwnerKey(d);
-      owner.onchange = () => { chooseOwner(ownedPart(d), owner.value); renderDocs(); };
+      owner.onchange = () => { chooseOwner(ownedPart(d), owner.value); renderDocs(); if (state.step > 1) refreshStep(); };
       li.querySelector(".info").appendChild(owner);
     }
     const actions = d.status === "done" ? docActions(d) : null;
@@ -890,13 +994,12 @@ function addReceipt(render = true) {
 $("#addReceipt").onclick = () => addReceipt();
 
 function renderDonationResult() {
-  const d = state.calc?.donations;
+  const d = state.calc;
   if (!d) return;
   const waiting = unownedReceipts().reduce((sum, r) => sum + r.amount, 0);
   $("#donationTiles").innerHTML = `
     <div class="tile"><div class="label">סה"כ מקבלות</div><div class="value">${fmt(d.total + d.spouse_total)}</div>${d.spouse_total || waiting ? `<div class="label">${esc(donorLabel("filer"))} ${fmt(d.total - waiting)} · ${esc(donorLabel("spouse"))} ${fmt(d.spouse_total)}${waiting ? ` · ממתין לבחירה ${fmt(waiting)}` : ""}</div>` : ""}</div>
-    <div class="tile"><div class="label">תרומות דרך המעסיק (טופס 106)</div><div class="value">${fmt(d.via_employer)}</div></div>
-    <div class="tile"><div class="label">זיכוי משוער (35%)</div><div class="value">${waiting ? "אחרי הבחירה" : fmt(d.credit)}</div></div>`;
+    <div class="tile"><div class="label">תרומות דרך המעסיק (טופס 106)</div><div class="value">${fmt(d.via_employer)}</div></div>`;
   $("#donationNotes").innerHTML =
     repeatedReceipts().map((r) => `<li class="warn">${file(r.source_file || "קבלה ידנית")}: כבר יש קבלה עם אותו תאריך, סכום ומוסד. אם זו אותה תרומה, הורידו את הסימון "לכלול" מאחת מהן.</li>`).join("") +
     d.notes.map((n) => `<li>${esc(n)}</li>`).join("") +
@@ -1108,7 +1211,6 @@ function payload() {
       tax_year: e.tax_year, fields: Object.fromEntries(Object.entries(e.fields).filter(([, v]) => v !== null && v !== undefined)),
     })),
     receipts: state.receipts.filter((r) => r.amount).map((r) => ({ source_file: r.source_file, owner: receiptOwner(r).owner || "filer", amount: r.amount, date: r.date, include: r.include })),
-    extra_points: state.extraPoints || 0,
     checks: activeChecks(),
     credits: activeCredits(),
     amounts: Object.fromEntries(amountRows().flatMap((r) => r.codes).filter((c) => state.amounts[c]).map((c) => [c, state.amounts[c]])),
@@ -1120,60 +1222,113 @@ let calcTimer;
 function refreshCalc() {
   clearTimeout(calcTimer);
   calcTimer = setTimeout(async () => {
-    const res = await fetch("/api/estimate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload()) });
+    const res = await fetch("/api/donations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload()) });
     if (!res.ok) return;
     state.calc = await res.json();
     renderDonationResult();
-    if (state.step === 5) renderResult();
   }, 250);
 }
 
 // ---------- 5. summary ----------
-$("#extraPoints").addEventListener("input", (e) => { state.extraPoints = parseNum(e.target.value); refreshCalc(); });
-
 function renderSummary() {
   renderMissing();
-  refreshCalc();
-}
-
-function renderResult() {
-  const e = state.calc.estimate;
-  const box = $("#result");
-  if (unownedEmployers().length || unownedReceipts().length) {
-    box.className = "result none";
-    box.innerHTML = `<div class="sub">כדי לחשב, יש לבחור של מי כל טופס 106 וכל קבלה.</div>`;
-    $("#breakdown").innerHTML = "";
-    return;
-  }
-  if (!e.income) {
-    box.className = "result none";
-    box.innerHTML = `<div class="sub">כדי לחשב, יש להזין הכנסה ומס שנוכה בשלב "הכנסות".</div>`;
-  } else if (e.refund > 0) {
-    box.className = "result refund";
-    box.innerHTML = `<div class="sub">החזר משוער</div><div class="big">${fmt(e.refund)}</div>
-      <div class="sub">נוכה ${fmt(e.tax_withheld)} · המס המחושב ${fmt(e.tax_due)}</div>`;
-  } else if (e.refund < 0) {
-    box.className = "result owe";
-    box.innerHTML = `<div class="sub">לפי החישוב נוכה פחות מס מהנדרש — הגשה עלולה ליצור חוב של</div>
-      <div class="big">${fmt(-e.refund)}</div><div class="sub">כדאי לבדוק לפני ההגשה</div>`;
-  } else {
-    box.className = "result none";
-    box.innerHTML = `<div class="sub">לפי החישוב אין החזר ואין חוב</div>`;
-  }
-  if (state.employers.some((x) => inYear(x) && ownerOf(x).owner === "spouse"))
-    box.insertAdjacentHTML("beforeend", `<div class="sub">ההערכה כוללת רק את ההכנסה שלך. לחישוב של שני בני הזוג יש להשתמש בסימולטור הרשמי.</div>`);
-  if (Object.keys(payload().amounts).length)
-    box.insertAdjacentHTML("beforeend", `<div class="sub">הסכומים הנוספים שהוזנו לא נכללים בהערכה הזו.</div>`);
-  const num = (n) => new Intl.NumberFormat("he-IL").format(n);
-  const rows = e.brackets.map((b) => `<tr><td>${b.rate}% על ההכנסה שבין ${num(b.from)} ל-${num(b.to)} ₪</td><td class="amount">${fmt(b.tax)}</td></tr>`).join("");
-  $("#breakdown").innerHTML = `${rows}
-    <tr><td>מס יסף</td><td class="amount">${fmt(e.surtax)}</td></tr>
-    <tr><td>נקודות זיכוי (${e.credit_points})</td><td class="amount">${fmt(-e.credit_points_value)}</td></tr>
-    <tr><td>זיכוי בגין תרומות</td><td class="amount">${fmt(-e.donation_credit)}</td></tr>
-    <tr class="total"><td>המס המחושב</td><td class="amount">${fmt(e.tax_due)}</td></tr>`;
+  renderSimResult();
+  renderAttachments();
 }
 
 const isMarried = () => $("#personalForm").elements.marital_status.value === "נשוי/אה";
+
+// ---------- what to submit with the form ----------
+// By the list on page 3 of Form 135 and on its page at gov.il. One rule for each document.
+const WITHHOLDING_CODES = ["040", "043", "060", "067", "157", "141", "050", "053", "078", "126", "142", "256", "054"];
+
+function attachments() {
+  const credits = activeCredits(), checks = new Set(activeChecks()), { amounts } = payload();
+  const married = isMarried();
+  const list = [];
+  const docsFor = (type, who) => state.docs.filter((d) => d.status === "done" && d.doc_type === type && (!who || !supportType(d).personal || [who, ""].includes(supportOwner(d))));
+  const add = (type, he, note = "", who = "") => list.push({ he: who && married ? `${he} (${donorLabel(who)})` : he, note, docs: docsFor(type, who), type });
+  const filesOf = (items) => state.docs.filter((d) => items.some((x) => x.docId === d.id));
+  const byHand = (items, name) => items.filter((x) => !state.docs.some((d) => d.id === x.docId)).map((x) => name(x) || "ללא שם");
+
+  const jobs = state.employers.filter((e) => inYear(e) && hasAmounts(e));
+  list.push({ he: `טופסי 106 לשנת ${state.year}, מכל המעסיקים${married ? " של שניכם" : ""}`, docs: filesOf(jobs), lacking: byHand(jobs, (e) => e.employer_name) });
+  const gifts = state.receipts.filter(receiptCounts);
+  if (gifts.length) list.push({ he: "קבלות על תרומות", note: "קבלות מקוריות, או קבלות דיגיטליות חתומות", docs: filesOf(gifts), lacking: byHand(gifts, (r) => r.institution_name || r.source_file) });
+  add("bank_proof", "אסמכתה על חשבון הבנק", "צילום המחאה או אישור מהבנק");
+  if (credits.locality || credits.locality_2) add("form_1312a", "אישור תושבות מהרשות המקומית, טופס 1312א");
+  if (credits.security_income) add("activity", "אישור על תוספת פעילות רמה א");
+  for (const [who, prefix] of [["filer", ""], ["spouse", "spouse_"]]) {
+    if (who === "spouse" && !married) continue;
+    const [own, i] = [(k) => credits[prefix + k], who === "filer" ? 0 : 1];
+    if (own("discharge_year")) add("discharge", "תעודת שחרור או אישור על סיום שירות", "", who);
+    if (own("study_year") || own("residency_year")) add("studies", "טופס 119 ואישור זכאות לתואר או לתעודת מקצוע", "", who);
+    if (own("aliyah_date")) add("immigrant", "צילום תעודת עולה", "", who);
+    if (own("return_date")) add("returning", "צילום תעודת תושב חוזר", "", who);
+    if (credits[["code_023", "code_131"][i]]) add("child_disability", "אישורים על ילד נטול יכולת", "טופס 116א ואישור רפואי (טופס 127). ללקות למידה: אישור ועדת השמה", who);
+    if (credits[["code_361", "code_362"][i]]) add("newborn_delay", "טופס 116ד, דחיית נקודת זיכוי", "", who);
+    if (amounts[["194", "196"][i]] || amounts[["250", "270"][i]]) add("btl", "אישורים מהביטוח הלאומי על התקבולים", "", who);
+    if (amounts[["258", "272"][i]]) add("severance", "אישור על הקצבה או המענק", "למי שפרש מעבודה: העתק טופס 161", who);
+    if (["112", "206", "135", "140", "268", "113", "207", "180", "240", "269"].slice(i * 5, i * 5 + 5).some((c) => amounts[c])) add("insurance", "אישורים על תשלומים לקופות גמל ולביטוח", "", who);
+    if (amounts[["132", "232"][i]]) add("child_disability", "טפסים 127 ו-116א וקבלות על החזקת בן משפחה במוסד", "", who);
+  }
+  if (checks.has("blind_disabled")) add("exemption", "תעודת עיוור, או אישור פקיד השומה על נכות");
+  if ($("#personalForm").elements.marital_status.value === "גרוש/ה" || ["code_028", "code_153", "code_029", "code_129"].some((k) => checks.has(k)))
+    add("divorce", "פסק דין או קביעה שיפוטית על הגירושין, ואסמכתאות על תשלום מזונות");
+  if (WITHHOLDING_CODES.some((c) => amounts[c])) add("withholding", "טופסי 867, 857 או 837", "על ריבית, ניירות ערך והכנסות ממשלמים אחרים");
+  return list;
+}
+
+const attachMissing = (a) => !a.docs.length || a.lacking?.length > 0;
+
+function renderAttachments() {
+  const list = attachments();
+  $("#attachList").innerHTML = `<li class="have"><b>טופס 135 שהופק כאן</b><div class="small muted">${isMarried() ? "עם תאריך והחתימות של שניכם" : "עם תאריך וחתימה"}</div></li>` + list.map((a) => `
+    <li class="${attachMissing(a) ? "lack" : "have"}"><b>${esc(a.he)}</b>${a.note ? `<div class="small muted">${esc(a.note)}</div>` : ""}
+      ${a.docs.length > 6 ? `<details class="small"><summary>${a.docs.length} קבצים</summary>${a.docs.map((d) => `<div>${file(d.name)}${viewButton(d.id)}</div>`).join("")}</details>` : a.docs.map((d) => `<div class="small">${file(d.name)}${viewButton(d.id)}</div>`).join("")}
+      ${a.lacking?.length ? `<div class="small warn-text">הוזן ידנית, ועוד לא הועלה קובץ: ${esc(a.lacking.join(", "))}</div>` : !a.docs.length ? '<div class="small warn-text">עוד לא הועלה כאן. צריך להשיג ולצרף.</div>' : ""}</li>`).join("");
+  const used = new Set(list.flatMap((a) => a.docs));
+  const rest = state.docs.filter((d) => d.status === "done" && !d.error && !used.has(d));
+  const line = (title, docs) => (docs.length ? `<p class="small muted">${title}: ${docs.map((d) => file(d.name)).join(", ")}</p>` : "");
+  const optional = rest.filter((d) => d.doc_type === "id_appendix");
+  const yearOf = (x) => x.tax_year || Number(/(\d{4})$/.exec(x.date || "")?.[1]);
+  const otherYear = rest.filter((d) => {
+    const parts = [...state.employers, ...state.receipts].filter((x) => x.docId === d.id);
+    return parts.length && parts.every((x) => yearOf(x) && yearOf(x) !== state.year);
+  });
+  $("#attachOther").innerHTML = line("הספח שימש רק למילוי הפרטים, ולא מופיע ברשימת המסמכים של רשות המסים", optional)
+    + line(`לא נכללים בבקשה לשנת ${state.year}, ולכן לא מצרפים`, otherYear)
+    + line("העליתם גם את אלה, אבל שום פרט שמילאתם לא מבוסס עליהם. בדקו אם חסר משהו בשלבים הקודמים", rest.filter((d) => !optional.includes(d) && !otherYear.includes(d)));
+
+  const deadline = new Date(state.year + 6, 11, 31), days = Math.round((deadline - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  const link = (url, he) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${he}</a>`;
+  $("#submitHow").innerHTML = `
+    <div class="alert ${days < 90 ? "warn" : "info"}">${days < 0 ? `המועד להגשת בקשה לשנת ${state.year} עבר ב-31.12.${state.year + 6}.` : `אפשר להגיש בקשה לשנת ${state.year} עד 31.12.${state.year + 6}.${days < 90 ? (days ? ` ${days === 1 ? "נשאר יום אחד" : `נשארו ${days} ימים`}.` : " זה היום האחרון.") : ""}`}</div>
+    <ul class="steps-list">
+      <li><b>באינטרנט:</b> ב${link("https://www.gov.il/he/service/itc135", "דף השירות של רשות המסים")} נכנסים למערכת לפתיחת תיק להחזר מס, מזדהים, ממלאים בה את הנתונים לפי הטופס שהופק כאן ומצרפים קבצים של כל המסמכים.</li>
+      <li><b>בפניות הציבור:</b> שולחים את הטופס החתום ואת המסמכים ב${link("https://go.gov.il/InfoCenter", "מערכת פניות הציבור")} של רשות המסים.</li>
+      <li><b>במשרד השומה:</b> מוסרים את הטופס המודפס והמסמכים. כדאי להביא עוד עותק של הטופס ולבקש עליו חותמת כאישור הגשה.</li>
+    </ul>
+    <p class="small muted">שמרו אצלכם עותק של הטופס ושל כל המסמכים.</p>`;
+}
+
+// ---------- bank account ----------
+const BANK_FIELDS = { bank_name: "מספר הבנק", bank_branch: "סניף", bank_account: "מספר חשבון" };
+const missingBank = () => Object.entries(BANK_FIELDS).filter(([k]) => !$("#bankForm").elements[k].value.trim()).map(([, he]) => he);
+
+function renderBank() {
+  const missing = missingBank();
+  $("#bankCard").classList.toggle("filled", !missing.length);
+  $("#bankBadge").className = `badge ${missing.length ? "warn" : "ok"}`;
+  $("#bankBadge").textContent = !missing.length ? "מולא" : missing.length === 3 ? "צריך למלא כדי לקבל את ההחזר" : `חסר: ${missing.join(", ")}`;
+}
+$("#bankForm").addEventListener("input", renderBank);
+$("#missing").addEventListener("click", (e) => {
+  if (!e.target.matches("[data-bank]")) return;
+  go(4);
+  $("#bankCard").scrollIntoView({ block: "center" });
+  $$("#bankForm input").find((i) => !i.value.trim())?.focus({ preventScroll: true });
+});
 
 function renderMissing() {
   renderSignatures();
@@ -1198,6 +1353,8 @@ function renderMissing() {
   const scope = activeChecks().some((k) => k === "income_both" || k === "income_own");
   $("#missing").innerHTML = (missing.length ? `<li class="warn">חסרים פרטים: ${missing.join(", ")}</li>` : "") +
     (scope ? "" : `<li>לא סומן על הכנסות של מי הדו"ח. אפשר לסמן בשלב "פרטים אישיים", תחת "סימונים בטופס".</li>`);
+  const bank = missingBank();
+  if (bank.length) $("#missing").insertAdjacentHTML("beforeend", `<li class="warn">חשבון הבנק לקבלת ההחזר לא מולא${bank.length < 3 ? ` עד הסוף. חסר: ${bank.join(", ")}` : ""}. <button type="button" class="view-btn" data-bank>למילוי עכשיו</button></li>`);
   const errors = creditErrors();
   $("#missing").insertAdjacentHTML("beforeend", errors.map((e) => `<li class="warn">פרטים לנקודות זיכוי. ${esc(e)}</li>`).join(""));
   $("#generate").disabled = missing.length > 0 || errors.length > 0;
@@ -1232,7 +1389,7 @@ const PLACE_SWAP = { mine: "spouse", spouse: "mine", not_mine: "not_spouse", not
 function renderCouple() {
   $("#coupleBar").hidden = !isMarried();
   const name = (sel) => esc($(sel).value.trim() || "עוד לא מולא שם");
-  $("#coupleNames").innerHTML = `בן הזוג הרשום (מגיש הבקשה): <b>${name("#personalForm [name=first_name]")}</b> · בן/בת הזוג: <b>${name("#spouseForm [name=spouse_first_name]")}</b>`;
+  $("#coupleNames").innerHTML = `בן הזוג הרשום, מגיש הבקשה: <b>${name("#personalForm [name=first_name]")}</b> · בן/בת הזוג, בן הזוג השני: <b>${name("#spouseForm [name=spouse_first_name]")}</b>`;
 }
 
 function swapKeys(obj, a, b) {
@@ -1249,7 +1406,8 @@ function swapSpouses() {
     [own.value, theirs.value] = [theirs.value, own.value];
   }
   state.autoId = "";      // the user has just said who is who
-  for (const e of [...state.employers, ...state.docs.flatMap((d) => d.payslip || [])]) e.owner = { filer: "spouse", spouse: "filer" }[e.owner] || "";
+  for (const e of [...state.employers, ...state.docs.flatMap((d) => d.payslip || d.support || [])]) e.owner = { filer: "spouse", spouse: "filer" }[e.owner] || "";
+  for (const d of state.docs) if (d.support?.applied && supportType(d)?.personal) d.support.applied = { filer: "spouse", spouse: "filer" }[d.support.applied];
   for (const r of state.receipts) r.owner = { filer: "spouse", spouse: "filer" }[r.owner] || "";
   for (const r of state.meta.amounts.flatMap((g) => g.rows)) if (r.codes.length === 2) swapKeys(state.amounts, ...r.codes);
   for (const r of state.meta.credits.rows) swapKeys(state.credits, ...r.keys);
@@ -1258,9 +1416,7 @@ function swapSpouses() {
   for (const c of state.children) c.place = PLACE_SWAP[c.place] || c.place;
   const other = Object.fromEntries(CHECK_PAIRS.flatMap(([a, b]) => [[a, b], [b, a]]));
   state.checks = new Set([...state.checks].map((k) => other[k] || k));
-  swapKeys(state, "extraPoints", "otherExtraPoints");
   swapKeys(state.signatures, "filer", "spouse");
-  $("#extraPoints").value = state.extraPoints ?? "";
   for (const input of [mine.id_number, $("#spouseForm").elements.spouse_id_number]) input.dispatchEvent(new Event("blur"));
   syncChildren();
   renderChildren();
@@ -1271,7 +1427,7 @@ function swapSpouses() {
   if (["phone", "email", "phone_other"].some((k) => mine[k].value)) review.push("הטלפון והמייל");
   if ($$("#bankForm input").some((i) => i.value)) review.push("חשבון הבנק");
   if (["income_own", "spouse_separate", "spouse_no_income"].some((k) => state.checks.has(k))) review.push('הסימונים תחת "הדו"ח הוא על"');
-  $("#swapNote").textContent = `הוחלפתם. ${review.length ? `אלה לא הוחלפו, ולכן כדאי לבדוק אותם: ${review.join(", ")}. ` : ""}אם הסימולטור כבר פתוח, צריך לפתוח אותו שוב.`;
+  $("#swapNote").textContent = `הוחלפתם. ${review.length ? `אלה לא הוחלפו, ולכן כדאי לבדוק אותם: ${review.join(", ")}. ` : ""}אם כבר חישבתם את ההחזר בסימולטור, צריך לחשב שוב.`;
 }
 $("#swapSpouses").onclick = swapSpouses;
 
@@ -1370,13 +1526,52 @@ function actionButton(label, onClick) {
 }
 
 let simManual = [];   // details the user has to complete in the site's own wizards
+let simInputs = "";   // what the open simulator window was filled with
+
+// Only what affects the calculation, so that a corrected phone number does not make the result old
+function calcInputs() {
+  const p = payload();
+  const personal = Object.fromEntries(["birth_date", "sex", "marital_status", "spouse_birth_date", "spouse_sex"].map((k) => [k, p.personal[k] || ""]));
+  return JSON.stringify([p.year, personal, p.checks, p.credits, p.amounts,
+    p.employers.map((e) => [e.owner, e.tax_year, e.fields]), p.receipts.map((r) => [r.owner, r.amount, r.date, r.include])]);
+}
+
+function renderSimResult() {
+  const box = $("#simResult");
+  if (!state.sim) { box.innerHTML = ""; return; }
+  const { result, partial, inputs, time } = state.sim;
+  const old = inputs !== calcInputs();
+  const year = Number(result.year) || state.year;
+  const [kind, title] = result.refund > 0 ? ["refund", `ההחזר לשנת ${year} לפי הסימולטור של רשות המסים`]
+    : result.refund < 0 ? ["owe", `לפי הסימולטור של רשות המסים, לשנת ${year} אין החזר אלא חוב של`]
+    : ["none", `לפי הסימולטור של רשות המסים, לשנת ${year} אין החזר ואין חוב`];
+  const cols = [["filer", isMarried() ? firstName.filer() || "בן הזוג הרשום" : "אני"], ["spouse", firstName.spouse() || "בן/בת הזוג"], ["total", 'סה"כ']]
+    .filter(([k]) => result.rows.some((r) => r[k] !== null));
+  const cell = (n) => `<td class="amount"><bdi dir="ltr">${n === null ? "" : showNum(n)}</bdi></td>`;
+  box.innerHTML = `
+    ${old ? '<div class="alert warn">הנתונים השתנו מאז החישוב הזה. כדאי לחשב שוב.</div>' : ""}
+    ${partial ? '<div class="alert warn">החישוב נעשה בלי חלק מהפרטים. הם מופיעים ברשימה שמעל, או שהופיעו בה כשחישבתם. אחרי שמשלימים אותם הסכום עשוי להשתנות.</div>' : ""}
+    <div class="result ${kind}${old ? " old" : ""}"><div class="sub">${title}</div>${result.refund ? `<div class="big">${fmt(Math.abs(result.refund))}</div>` : ""}
+      <div class="sub small">חושב ב-${esc(new Date(time).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }))}</div></div>
+    ${result.refund < 0 ? '<p class="small">לפני שמגישים, כדאי לבדוק שכל הסכומים נכונים ושלא חסר טופס 106 או פרט שמזכה בהנחה.</p>' : ""}
+    <details class="breakdown"><summary>פירוט החישוב</summary>
+      <table class="table compact"><thead><tr><th></th>${cols.map(([, he]) => `<th class="amount">${esc(he)}</th>`).join("")}</tr></thead>
+      <tbody>${result.rows.map((r, i) => `<tr${i === result.rows.length - 1 ? ' class="total"' : ""}><td>${esc(r.label)}</td>${cols.map(([k]) => cell(r[k])).join("")}</tr>`).join("")}</tbody></table>
+      <p class="muted small">בשורה האחרונה, סכום במינוס הוא החזר.</p></details>
+    <p class="muted small">התוצאה מתבססת על הנתונים שהוזנו ואינה התחייבות של רשות המסים. היא לא כוללת ריבית והפרשי הצמדה.</p>`;
+}
 
 async function openSimulator() {
   if (!incomeTotals().income) return simNote('יש להזין קודם הכנסה ומס שנוכה בשלב "הכנסות".');
   if (!$("#personalForm").elements.marital_status.value) return simNote('יש לבחור קודם מצב משפחתי בשלב "פרטים אישיים". הוא קובע איך האתר מחשב.');
+  const spouseForm = $("#spouseForm").elements, own = $("#personalForm").elements;
+  const needed = [[own.birth_date, "תאריך לידה"], [own.sex, "מין"], ...(isMarried() ? [[spouseForm.spouse_birth_date, "תאריך לידה של בן/בת הזוג"], [spouseForm.spouse_sex, "מין של בן/בת הזוג"]] : [])]
+    .filter(([input]) => !input.value).map(([, he]) => he);
+  if (needed.length) return simNote(`כדי לחשב צריך למלא קודם בשלב "פרטים אישיים": ${needed.join(", ")}.`);
   if (ownerErrors().length) return simNote(`${ownerErrors().map(esc).join("<br>")}`);
   if (creditErrors().length) return simNote(`יש לתקן קודם את הפרטים לנקודות זיכוי: ${esc(creditErrors().join("; "))}`);
   simNote("פותח את הסימולטור...");
+  simInputs = calcInputs();
   const r = await post("/api/simulator", payload());
   simManual = r.manual || [];
   if (r.error === "playwright_missing") {
@@ -1413,11 +1608,20 @@ async function pollSimulator() {
     loading: "טוען את אתר רשות המסים...",
     choose_year: `החלון נפתח בדף הראשי של הסימולטור. בחרו בו את דו"ח השכירים לשנת ${state.year}, והסכומים ימולאו מעצמם.`,
     waiting_for_form: `החלון נפתח. אם מופיע תפריט או דף פתיחה — בחרו בו את דו"ח השכירים לשנת ${state.year}, והסכומים ימולאו מעצמם.`,
-    filled: "הסכומים והפרטים מולאו בסימולטור. השלימו את מה שחסר ולחצו שם על \"חישוב\".",
+    calculating: '<span class="spinner"></span> הנתונים מולאו. מחשב...',
+    calculated: 'החישוב הסתיים. חלון הסימולטור נשאר פתוח, ואפשר לעיין בו או לסגור אותו.',
+    filled: r.detail === "result_not_read" ? "האתר חישב, אבל לא הצלחנו לקרוא משם את התוצאה. אפשר לראות אותה בחלון של הסימולטור." : `הנתונים מולאו בסימולטור, אבל האתר עדיין לא חישב.${r.detail && !String(r.detail).startsWith("filled=") ? ` ההודעה שלו: "${esc(r.detail)}".` : ""} השלימו את מה שחסר בחלון שלו ולחצו שם על "חישוב". התוצאה תופיע כאן.`,
   }[r.status];
+  if (r.result) {
+    const partial = !!(simManual.length || r.missing?.length);
+    if (JSON.stringify(state.sim?.result) !== JSON.stringify(r.result) || state.sim.inputs !== simInputs || state.sim.partial !== partial) {
+      state.sim = { result: r.result, partial, inputs: simInputs, time: Date.now() };
+      renderSimResult();
+    }
+  }
   if (live) {
     const list = (title, items) => (items?.length ? `<div>${title}</div><ul class="steps-list">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
-    simNote(live + (r.status !== "filled" ? "" :
+    simNote(live + (!["filled", "calculated"].includes(r.status) ? "" :
       list("כך חישב האתר את הפרטים שמולאו באשפים שלו:", r.notes) +
       list("את אלה צריך להשלים שם:", simManual) +
       list("את אלה לא הצלחנו למלא. בדקו אותם באתר:", r.missing)));
@@ -1426,8 +1630,10 @@ async function pollSimulator() {
   if (r.status === "closed") return simNote("חלון הסימולטור נסגר.");
   if (r.status !== "error") return;
   if (r.detail === "browser_missing") {
-    simNote("לא נמצא דפדפן Chrome במחשב. אפשר להתקין את Google Chrome, או להוריד דפדפן מתאים בלחיצה:");
+    simNote("לא נמצא במחשב דפדפן Chrome או Edge. אפשר להתקין את Google Chrome, או להוריד דפדפן מתאים בלחיצה:");
     $("#simNote").appendChild(actionButton("הורדת דפדפן", installBrowser));
+  } else if (String(r.detail).includes("net::ERR_")) {
+    simNote("אין כרגע חיבור לאתר רשות המסים. בדקו את החיבור לאינטרנט ונסו שוב בעוד כמה דקות.");
   } else if (String(r.detail).startsWith("year_unavailable")) {
     simNote(`אתר רשות המסים החזיר דף שגיאה עבור שנת ${state.year}. ייתכן שהסימולטור לא כולל את השנה הזו (בדרך כלל הוא מציע רק את השנים האחרונות). אפשר לנסות שנה אחרת.`);
   } else if (String(r.detail).startsWith("site_error")) {
