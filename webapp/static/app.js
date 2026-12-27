@@ -351,7 +351,7 @@ async function sendDoc(doc, opts = {}) {
       state.employers.push({ id: nextId++, docId: doc.id, owner: "", ...e, fields, found });
       doc.warnings = e.warnings;
       if (!Object.keys(e.fields).length) {
-        doc.warnings = ["לא נמצא אף סכום בטופס. אפשר להזין את הסכומים ידנית בשלב הבא, ולשלוח לנו דוח אבחון (ראו README)."];
+        doc.warnings = ["לא נמצא אף סכום בטופס. אפשר להזין את הסכומים ידנית בשלב הבא, ולהכין דיווח אנונימי בלחיצה על \"דיווח על בעיה בזיהוי\"."];
       }
       prefillId(e.employee_id);
     } else if (item.receipts) {
@@ -896,7 +896,7 @@ function docItems(docs) {
     else badge = `<span class="badge ok">${esc(d.doc_type_he)}</span>`;
     li.innerHTML = `
       <div class="info">
-        <div>${file(d.name)} &nbsp; ${badge}${viewButton(d.id)}</div>
+        <div>${file(d.name)} &nbsp; ${badge}${viewButton(d.id)}${d.file && d.status === "done" && !d.error_code?.includes("password") ? ` <button type="button" class="view-btn" data-report="${d.id}">דיווח על בעיה בזיהוי</button>` : ""}</div>
         ${docSummary(d) ? `<div class="muted small doc-summary">${esc(docSummary(d) + docOwner(d))}</div>` : ""}
         ${receiptList(d)}
         ${d.error ? `<div class="small" style="color:var(--err)">${esc(d.error)}</div>` : ""}

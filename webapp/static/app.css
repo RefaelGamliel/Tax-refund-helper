@@ -315,3 +315,15 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 
 .doc-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .doc-actions input { width: 180px; padding: 6px 10px; }
 .doc-actions .btn { padding: 4px 12px; font-size: .9rem; }
+
+/* anonymous problem report */
+.report { width: min(760px, 94vw); max-height: 92vh; overflow: auto; border: 1px solid var(--line); border-radius: 14px; padding: 20px 24px; }
+.report::backdrop { background: rgb(0 0 0 / .4); }
+.report h3 { margin: 18px 0 8px; }
+.report-wrong { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 6px 20px; }
+.report .report-wrong label { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 8px; font-size: .9rem; }
+.report .report-wrong select { width: 84px; flex: none; padding: 4px 8px; }
+.report .report-part { display: flex; flex-direction: row; gap: 10px; align-items: flex-start; margin: 8px 0; }
+.report .report-part input { width: auto; flex: none; margin-top: 5px; }
+.report pre { max-height: 260px; overflow: auto; background: #f6f7f9; border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: .8rem; text-align: left; }
+.report-actions { display: flex; gap: 10px; }

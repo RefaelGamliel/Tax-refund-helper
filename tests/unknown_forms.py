@@ -102,9 +102,8 @@ def make_unknown_106(path, seed, **fixed):
 
 def scan(pdf_path, out, dpi=300, angle=0.0, noise=0, blur=0.0, quality=85):
     """A picture of the page, as a scanner or a phone makes it."""
-    import numpy
     import pypdfium2
-    from PIL import Image, ImageFilter
+    from PIL import Image, ImageChops, ImageFilter
     pdf = pypdfium2.PdfDocument(pdf_path)
     image = pdf[0].render(scale=dpi / 72).to_pil().convert("L")
     pdf.close()
@@ -113,7 +112,12 @@ def scan(pdf_path, out, dpi=300, angle=0.0, noise=0, blur=0.0, quality=85):
     if blur:
         image = image.filter(ImageFilter.GaussianBlur(blur))
     if noise:
-        grain = numpy.random.default_rng(0).normal(0, noise, (image.size[1], image.size[0]))
-        image = Image.fromarray(numpy.clip(numpy.asarray(image, dtype=float) + grain, 0, 255).astype("uint8"))
+        r, side = random.Random(0), 300
+        tile = Image.frombytes("L", (side, side), bytes(min(255, max(0, round(r.gauss(128, noise)))) for _ in range(side * side)))
+        grain = Image.new("L", image.size)
+        for x in range(0, image.size[0], side):
+            for y in range(0, image.size[1], side):
+                grain.paste(tile, (x, y))
+        image = ImageChops.add(image, grain, offset=-128)
     image.save(out, quality=quality)
     return out

@@ -23,7 +23,7 @@ def test_only_this_computers_address_is_served():
     assert client.get("/", headers={"host": "localhost:8000"}).status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/api/documents", "/api/donations", "/api/signature", "/api/form135", "/api/simulator",
+@pytest.mark.parametrize("path", ["/api/documents", "/api/report", "/api/donations", "/api/signature", "/api/form135", "/api/simulator",
                                   "/api/simulator/install", "/api/simulator/install-browser"])
 def test_other_sites_cannot_use_the_api(path, monkeypatch):
     def never(*a, **k):

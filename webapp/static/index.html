@@ -253,9 +253,26 @@
   <div id="viewerBody"></div>
   <div id="viewerGrip" title="גרירה לשינוי הגודל"></div>
 </dialog>
+<dialog class="report" id="report" aria-labelledby="reportTitle">
+  <h2 id="reportTitle">דיווח על בעיה בזיהוי מסמך</h2>
+  <p>הדיווח עוזר לתקן את הזיהוי בגרסאות הבאות. הוא מתאר איך המסמך בנוי, <b>בלי שמות, מספרים אישיים או סכומים</b>, ובלי המסמך עצמו. שום דבר לא נשלח לבד: הדיווח נשמר כקובץ במחשב, ואתם מחליטים אם לשלוח אותו.</p>
+  <h3>1. מה לא זוהה נכון?</h3>
+  <div id="reportWrong" class="report-wrong"></div>
+  <h3>2. מה לשתף?</h3>
+  <div id="reportParts"></div>
+  <h3>3. זה מה שיהיה בקובץ</h3>
+  <p class="small muted">כל מילה שהיא לא ניסוח קבוע של הטופס מוצגת כ-▒, וכל מספר שהוא לא קוד או שנת המס מוצג כ-#. כדאי לעבור על זה לפני ששולחים.</p>
+  <pre id="reportText" dir="ltr" tabindex="0" aria-label="תוכן הדיווח"></pre>
+  <div class="report-actions">
+    <button type="button" class="btn primary" id="reportSave" disabled>שמירת קובץ הדיווח</button>
+    <button type="button" class="btn" id="reportClose">סגירה</button>
+  </div>
+  <p class="small" id="reportSaved" role="status" hidden>הקובץ נשמר בתיקיית ההורדות. אפשר לשלוח אותו למי שנתן לכם את הכלי. אל תצרפו את המסמך עצמו.</p>
+</dialog>
 <div class="toast" id="toast" hidden></div>
 <script src="/static/help.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/storage.js"></script>
+<script src="/static/report.js"></script>
 </body>
 </html>

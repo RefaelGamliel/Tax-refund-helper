@@ -26,6 +26,8 @@ from form135_builder.section_46_validator import summarize_donations
 from form135_builder.tax_years import TAX_YEARS, supported_years, within_refund_window
 from orchestrator import document_classifier as dc
 from orchestrator.pipeline import ProcessedDocument, process_file
+from orchestrator.problem_report import build as build_report
+from webapp import VERSION
 from webapp.security import LocalOnly
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -79,6 +81,7 @@ def receipt_json(r: DonationReceipt):
 @app.get("/api/meta")
 def meta():
     return {
+        "version": VERSION,
         "years": [{"year": y, "verified": TAX_YEARS[y]["verified"], "fileable": within_refund_window(y)}
                   for y in supported_years()],
         "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
@@ -138,6 +141,26 @@ async def documents(files: list[UploadFile] = File(...), password: str = Form(""
             item["support"] = {"details": s.details, "employee_id": s.employee_id, "id_hints": s.id_hints, "warnings": s.warnings}
         results.append(item)
     return results
+
+
+@app.post("/api/report")
+def problem_report(file: UploadFile = File(...), password: str = Form(""), doc_type: str = Form(""), private: list[str] = Form([])):
+    """The parts of an anonymous report about a document that was not read well. The page shows them, the user chooses what
+    to keep, and saves a file. Nothing is sent from here. private: what the user typed, to be hidden."""
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    content = file.file.read(MAX_DOCUMENT + 1)
+    if ext not in ALLOWED_EXT or len(content) > MAX_DOCUMENT:
+        raise HTTPException(422, "אי אפשר להכין דיווח על הקובץ הזה")
+    fd, path = tempfile.mkstemp(suffix=ext)
+    try:
+        with os.fdopen(fd, "wb") as tmp:
+            tmp.write(content)
+        forced = doc_type if doc_type in dc.LABELS_HE and doc_type != dc.UNKNOWN else None
+        return {"parts": build_report(path, password or None, forced, private, VERSION)}
+    except Exception as e:      # the message may hold a path or a piece of the document
+        raise HTTPException(422, f"הכנת הדיווח נכשלה ({type(e).__name__})") from e
+    finally:
+        os.unlink(path)
 
 
 # ---- calculation requests --------------------------------------------------------

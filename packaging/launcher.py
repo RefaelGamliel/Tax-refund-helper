@@ -94,18 +94,29 @@ def self_test(server, port) -> int:
     out = {"page": b"app.js" in call("/")}
     out["pdf"] = call("/api/form135", json.dumps({"year": 2020, "personal": {"first_name": "ישראל"}}).encode())[:4] == b"%PDF"
     from PIL import Image, ImageDraw, ImageFont
-    picture = Image.new("RGB", (1200, 500), "white")
-    font = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 44)
     from bidi.algorithm import get_display
-    for n, line in enumerate(("קבלה על תרומה לפי סעיף 46", "עמותת הדוגמה 580000000", "סכום 180.00", "15/03/2020")):
-        ImageDraw.Draw(picture).text((200, 40 + 100 * n), get_display(line), font=font, fill="black")
-    buffer = io.BytesIO()
-    picture.save(buffer, "PNG")
-    mark = _make_boundary().strip("=")
-    body = (f'--{mark}\r\nContent-Disposition: form-data; name="files"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n').encode() \
-        + buffer.getvalue() + f"\r\n--{mark}--\r\n".encode()
-    doc = json.loads(call("/api/documents", body, f"multipart/form-data; boundary={mark}"))[0]
+    font = ImageFont.truetype(r"C:\Windows\Fonts\arial.ttf", 44)
+
+    def upload(path, name, rows):
+        """rows: words with the place of their right edge. All invented."""
+        picture = Image.new("RGB", (1700, 80 + 110 * len(rows)), "white")
+        for n, row in enumerate(rows):
+            for right, text in row:
+                ImageDraw.Draw(picture).text((right, 40 + 110 * n), get_display(text), font=font, fill="black", anchor="ra")
+        buffer = io.BytesIO()
+        picture.save(buffer, "PNG")
+        mark = _make_boundary().strip("=")
+        body = (f'--{mark}\r\nContent-Disposition: form-data; name="{name}"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n').encode() \
+            + buffer.getvalue() + f"\r\n--{mark}--\r\n".encode()
+        return json.loads(call(path, body, f"multipart/form-data; boundary={mark}"))
+    doc = upload("/api/documents", "files", [[(1000, t)] for t in ("קבלה על תרומה לפי סעיף 46", "עמותת הדוגמה 580000000", "סכום 180.00", "15/03/2020")])[0]
     out["scan"] = doc["doc_type"] == "donation_receipt" and doc["receipts"][0]["amount"] == 180
+    form = [[(1500, "טופס 106 לשנת המס 2020")], [(1600, "משכורת"), (1000, "158/172"), (500, "91,234")], [(1600, "מס הכנסה"), (1000, "042"), (500, "4,321")],
+            [(1600, "הכנסה מבוטחת"), (1000, "244/245"), (500, "88,020")]]
+    fields = upload("/api/documents", "files", form)[0].get("employer", {}).get("fields", {})
+    out["form_106"] = {k: v["value"] for k, v in fields.items()} == {"taxable_income": 91234, "tax_withheld": 4321, "insured_income": 88020}
+    parts = upload("/api/report", "file", form)["parts"]
+    out["report"] = len(parts) == 4 and not any("234" in p["text"] for p in parts)
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
