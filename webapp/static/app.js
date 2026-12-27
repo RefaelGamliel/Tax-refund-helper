@@ -1027,7 +1027,7 @@ function renderIncome() {
       $("header", card).appendChild(del);
     }
     const grid = $(".grid", card);
-    for (const f of state.meta.fields) {
+    for (const f of state.meta.fields.filter(inFormYear)) {
       const label = document.createElement("label");
       label.innerHTML = `<span>${esc(f.he)} <span class="hint">(קוד ${f.codes.join("/")})</span></span>`;
       label.appendChild(moneyInput(emp.fields[f.key] ?? null, (v) => { emp.fields[f.key] = v; renderIncomeTotals(); }));

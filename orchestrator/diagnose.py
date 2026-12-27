@@ -82,7 +82,7 @@ def mask(token):
     t = token.strip()
     out, last = "", 0
     for m in CODE_PAIR.finditer(t):
-        if frozenset(c.zfill(3) for c in m.groups() if c) in CODE_PAIRS:
+        if frozenset(c.zfill(3) for c in m.groups() if c) in CODE_PAIRS and not re.fullmatch(r"\((?:11.12|12.11)\)", m.group(0)):   # a date
             out += mask_plain(t[last:m.start()]) + m.group(0)
             last = m.end()
     return out + mask_plain(t[last:]) if last else mask_plain(token)

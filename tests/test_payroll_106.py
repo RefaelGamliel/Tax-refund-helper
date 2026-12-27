@@ -186,12 +186,13 @@ def test_codes_in_every_writing():
     assert read("086", "045,") == ["086/045"] and read("086045") == ["086/045"]
     assert read("158,172") == ["158,172"]          # an amount
     assert read("(42)") == ["(42)"]                # not a form that prints codes in brackets
-    assert read("11/12") == ["11/12"]
+    assert read("11/12") == ["11/12"] and read("(11/12)") == ["(11/12)"] and read("11/12/2024") == ["11/12/2024"]      # dates
+    assert read("(011,012)") == ["011/012"] and read("012", "/", "011") == ["012/011"] and read("(011,", "012)") == ["011/012"]
 
 
 def test_mask_shows_codes_but_never_amounts_or_dates():
     assert mask("(158,172)") == "(158,172)" and mask("(42)") == "(42)" and mask("158/172") == "158/172"
-    for secret in ("158,172", "11,172", "45,086", "11/12", "(37)", "(11,172)", "1158/1720", "12/158/172", "158", "249"):
+    for secret in ("158,172", "11,172", "45,086", "11/12", "(37)", "(11,172)", "(11/12)", "(12/11)", "1158/1720", "12/158/172", "158", "249"):
         assert not any(ch.isdigit() for ch in mask(secret)), secret
 
 
@@ -246,3 +247,64 @@ def test_old_hebrew_code_page():
 def test_reversed_words_that_were_glued_together():
     words = ["משכורתחייבת", "ניכוילקופה", "הכנסהמבוטחת", "ביטוחלאומי"]
     assert looks_reversed([w[::-1] for w in words]) and not looks_reversed(words)
+
+
+# ---- codes 011/012: the recovery day, or a temporary cut of the wages. New rows, drawn like another row of the same form ----
+def with_pay_cut(pages, *amounts, year=2024):
+    """The row of 045/086 again, once for each amount, below the last row."""
+    for p in pages:
+        code = next((w for w in p["words"] if re.search(r"(?<!\d)0?45[/,]0?86|086/045|^086045,?$|^\(?045,?\)?$", w["text"])), None)
+        if not code:
+            continue
+        height = code["bbox"][3] - code["bbox"][1]
+        row = [w for w in p["words"] if abs(w["bbox"][1] - code["bbox"][1]) < height * 0.6 and w["text"] != "999"]
+        y = max(w["bbox"][3] for w in p["words"])
+        for n, amount in enumerate(amounts, 1):
+            for w in row:
+                text = re.sub(r"\(?0?45,0?86\)?|045/086", "(011,012)" if "," in w["text"] else "011/012", w["text"]).replace("086/045", "012/011").replace("086045", "012011")
+                text = re.sub(r"^(\(?)045(,?\)?)$", r"\g<1>011\2", re.sub("^086$", "012", text))
+                text = re.sub(r"^(5,274|11,126|2,406)(\.00)?$", amount or "", text)
+                if text:
+                    x0, top, x1, bottom = w["bbox"]
+                    p["words"].append({"text": text, "bbox": [x0, y + n * 2.2 * height + top - code["bbox"][1], x1, y + n * 2.2 * height + bottom - code["bbox"][1]]})
+    for p in pages:      # the title
+        p["full_text"] = re.sub(r"20(?:19|2[0-4])", str(year), p["full_text"])
+        for w in p["words"]:
+            w["text"] = re.sub(r"^20(?:19|2[0-4])$", str(year), w["text"])
+    return pages
+
+
+@pytest.mark.parametrize("known", (True, False))
+@pytest.mark.parametrize("name", FORMS)
+def test_pay_cut_is_read_in_every_layout(pages_of, monkeypatch, name, known):
+    whole = values(parse_form_106(pages_of(name), "x"))
+    if not known:
+        from form135_builder import form_106_parser
+        monkeypatch.setattr(form_106_parser, "detect_layout", lambda *a, **k: None)
+    for amounts, total in ((("418",), 418), (("418", "1,250"), 1668), ((None,), None)):
+        emp = parse_form_106(with_pay_cut(pages_of(name), *amounts), "x")
+        assert emp.tax_year == 2024 and (emp.layout == name) is known
+        assert values(emp) == {**whole, **({"pay_cut": Decimal(total)} if total else {})}, amounts
+    # before 2024 there was no such deduction
+    assert values(parse_form_106(with_pay_cut(pages_of(name), "418", year=2023), "x")) == whole
+
+
+def test_a_pay_cut_row_that_was_not_read_is_told(pages_of):
+    pages = with_pay_cut(pages_of("official_106"), "418", None)
+    assert not any("011" in w for w in parse_form_106(pages, "x").warnings)       # a text PDF: the cell is empty
+    for p in pages:
+        p["ocr"] = True
+    assert any("011/012" in w and "יותר מפעם אחת" in w for w in parse_form_106(pages, "x").warnings)
+
+
+def test_pay_cut_reaches_the_form_and_the_right_spouse(pages_of):
+    from form135_builder.final_report_builder import build_form135_data
+    from form135_builder.models import PersonalDetails
+    emp = parse_form_106(with_pay_cut(pages_of("official_106"), "418", "1,250"), "x")
+    person = PersonalDetails(marital_status="נשוי/אה")
+    emp.owner = "filer"
+    assert build_form135_data(2024, person, [emp]).codes["011"] == 1668
+    emp.owner = "spouse"
+    assert build_form135_data(2024, person, [emp]).codes["012"] == 1668
+    emp.tax_year = None
+    assert not {"011", "012"} & set(build_form135_data(2023, person, [emp]).codes)

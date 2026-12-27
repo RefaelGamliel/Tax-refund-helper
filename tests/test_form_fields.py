@@ -39,7 +39,7 @@ def test_amounts_from_form_106_have_a_box(year):
     from form135_builder.codes import FIELDS_106
     from form135_builder.official_form import TEMPLATES_DIR, _analyze
     codes, _, _ = _analyze(f"{TEMPLATES_DIR}/form135_{year}.pdf", load_layout(year)["code_occurrence_max_top"])
-    assert {c for f in FIELDS_106.values() for c in f["codes"]} <= set(codes)
+    assert {c for f in FIELDS_106.values() if year >= f.get("from", year) for c in f["codes"]} <= set(codes)
 
 
 @pytest.mark.parametrize("year", available_templates())
@@ -73,7 +73,7 @@ def test_personal_details_do_not_touch_each_other_or_the_printed_words(year):
 def test_amount_rules():
     assert applicable_amounts({"194": 5, "196": 5, "213": 5, "059": 0}, False, 2019) == {"194": 5}
     assert set(applicable_amounts({"053": 1, "050": 1}, False, 2020)) == {"050"}
-    assert set(applicable_amounts({"059": 1, "011": 1}, False, 2025)) == {"011"}
+    assert applicable_amounts({"059": 1}, False, 2025) == {}
     for bad in ({"158": 1}, {"194": -1}, {"194": float("nan")}):
         with pytest.raises(ValueError):
             applicable_amounts(bad, False, 2020)

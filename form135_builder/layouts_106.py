@@ -27,6 +27,8 @@ SINGLE_CODES = {"042"}
 
 
 def is_code_pair(a, b):
+    if {a.zfill(3), b.zfill(3)} == {"011", "012"} and len(a + b) < 6:
+        return False      # "11/12" is a date, in brackets too
     return frozenset((a.zfill(3), b.zfill(3))) in CODE_PAIRS
 
 

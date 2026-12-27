@@ -259,6 +259,7 @@ class GenericForm106Parser(BaseParser):
         else:
             result.fields = self.extract_fields(list(zip(pages, words)), source_file, result)
             result.warnings.append("מבנה הטופס לא מוכר, ולכן הסכומים אותרו בחיפוש כללי. כדאי להשוות אותם לטופס")
+        self.check_pay_cut(result, words, layout, pages)
         if "taxable_income" not in result.fields:
             result.warnings.append("לא נמצאה הכנסה חייבת (קוד 158/172)")
         if "tax_withheld" not in result.fields:
@@ -266,7 +267,7 @@ class GenericForm106Parser(BaseParser):
         if result.tax_year is None:
             result.warnings.append("לא זוהתה שנת המס")
         self.warn_unread_codes(result, words, layout, pages)
-        used = {f.source_label.split("→")[-1].split("(")[0].strip(): k for k, f in result.fields.items()}
+        used = {t.strip(): k for k, f in result.fields.items() for t in f.source_label.split("→")[-1].split("(")[0].split(" + ")}
         doubtful = dict.fromkeys(used[w["text"]] for ws in words for w in ws if w.get("doubtful") and w["text"] in used)
         if doubtful:
             names = ", ".join(FIELDS_106[k]["he"] for k in doubtful)
@@ -291,6 +292,9 @@ class GenericForm106Parser(BaseParser):
                     continue
                 value = parse_amount(cell["text"])
                 code_label = "/".join(FIELDS_106[key]["codes"])
+                if key in fields and FIELDS_106[key].get("sum"):
+                    self._add(fields[key], value, cell["text"])
+                    continue
                 if key in fields:
                     # a code printed again beside 0 (a part of the form that does not apply) adds nothing
                     if value and fields[key].value != value:
@@ -307,6 +311,26 @@ class GenericForm106Parser(BaseParser):
             result.warnings.append("בשורת המס (קוד 042) לא כתוב סכום, ולכן נרשם 0. כדאי לוודא בטופס שלא נוכה מס")
         return fields
 
+    @staticmethod
+    def _add(field, value, text):
+        """Another row with the same code, of a field that is the sum of its rows."""
+        if value and value != field.value:
+            field.value += value
+            field.source_label += f" + {text}"
+
+    @staticmethod
+    def check_pay_cut(result, words, layout, pages):
+        field = result.fields.get("pay_cut")
+        if not field:
+            return
+        if (result.tax_year or 9999) < FIELDS_106["pay_cut"]["from"]:
+            del result.fields["pay_cut"]
+            return
+        rows, read = sum(key_of(w) == "pay_cut" for ws in words for w in ws if is_code(w)), field.source_label.count(" + ") + 1
+        if rows > read and (not layout or any(p.get("ocr") for p in pages)):
+            result.warnings.append(f"{FIELDS_106['pay_cut']['he']} (קוד 011/012): השורה מופיעה בטופס יותר מפעם אחת, ולא בכל אחת נקרא סכום. "
+                                   "צריך לרשום את הסכום של כל השורות יחד")
+
     # ---- pieces (override per issuer as needed) -----------------------------
     def extract_fields(self, pages, source_file, result) -> dict:
         """An unknown layout: the general rules, the surest first. pages: [(page, words)]"""
@@ -322,6 +346,9 @@ class GenericForm106Parser(BaseParser):
         found, unclear, repeated = by_code(pages)
         take(found, 0.7)
         for key, other in repeated.items():
+            if FIELDS_106[key].get("sum"):
+                self._add(fields[key], other, f"{other:,}")
+                continue
             result.warnings.append(f"קוד {'/'.join(FIELDS_106[key]['codes'])}: נמצאו כמה ערכים ({fields[key].value}, {other}); נלקח הראשון")
         # a code that was found on the page with an empty or unclear cell is not looked for elsewhere
         printed = {key_of(w) for _, words in pages for w in words if is_code(w)}

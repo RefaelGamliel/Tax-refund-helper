@@ -32,6 +32,7 @@ LABELS = [
     ("pension_employee", rf"^\W*(?:ניכוי(?: ה?עובד)?|(?:הפקדות|הפרשות) ה?עובד|ניכויי עובד) (?:{_GEMEL}|לקצבה)|^\W*גמל לקצבה עמית שכיר"),
     ("tax_withheld", r"^\W*(?:מס הכנסה(?: שנוכה)?(?: במקור)?|ניכויי? מס(?: הכנסה)?|ה?מס שנוכה(?: במקור)?)\W*$"),
     ("taxable_income", r"^\W*(?:שכר|משכורת|הכנסה)(?: ותשלומים)?(?: אחרים)? ה?חייב(?:ת|ים)? (?:במס(?: הכנסה)?|בשיעורי מס רגילים)\W*$"),
+    ("pay_cut", r"^\W*(?:מחיר )?(?:יום )?ה?הבראה שהופחת|^\W*(?:הפחתת|הפחתה של) (?:דמי |יום )?ה?הבראה|^\W*הפחתת ה?שכר .*הוראת שעה"),
     ("donations_106", r"^\W*תרומות(?: למוסדות ציבור)?\W*$"),
 ]
 
@@ -192,7 +193,7 @@ def by_code(pages) -> tuple:
         if key in found and not parse_amount(found[key]["text"]):
             found[key] = cell      # the code is printed again beside 0
         elif value and key in found and parse_amount(found[key]["text"]) != value:
-            repeated.setdefault(key, value)
+            repeated[key] = repeated.get(key, 0) + value if FIELDS_106[key].get("sum") else repeated.get(key, value)
         found.setdefault(key, cell)
     return found, [k for k in dict.fromkeys(unclear) if k not in found], repeated
 
@@ -200,7 +201,7 @@ def by_code(pages) -> tuple:
 def by_line(pages) -> dict:
     """For codes that were not found by position: a line with one code and one amount."""
     from .form_106_parser import LINE_AMOUNT_RE, LINE_CODE_RE
-    found = {}
+    found, twice = {}, set()
     if any(_is_title(w, OTHER_YEAR) for _, words in pages for w in words):
         return found      # the only amount on a line may be the previous year's
     if any(page.get("ocr") for page, _ in pages):
@@ -213,8 +214,13 @@ def by_line(pages) -> dict:
                    and not any(m.start() < c.end() and m.end() > c.start() for c in codes)]
         if len(codes) == 1 and len(amounts) == 1:
             key = next(CODE_TO_KEY[c] for c in codes[0].groups() if c in CODE_TO_KEY)
+            if FIELDS_106[key].get("sum"):
+                if not codes[0].group(2):
+                    continue      # "012" alone is also the beginning of a phone number
+                if key in found:
+                    twice.add(key)      # one row of two would be a wrong amount
             found.setdefault(key, {"text": amounts[0].group(0)})
-    return found
+    return {k: w for k, w in found.items() if k not in twice}
 
 
 def _label_key(label):

@@ -15,6 +15,8 @@ FIELDS_106 = {
     "donations_106":     {"codes": ("037", "237"), "he": "תרומות (דרך המעסיק)"},
     "insured_income":    {"codes": ("244", "245"), "he": "הכנסה מבוטחת"},
     "employer_pension":  {"codes": ("248", "249"), "he": "הפקדות מעסיק לקופת גמל"},
+    # Two rows of Form 106 may carry this code: the recovery day that was deducted, and a temporary cut of the wages
+    "pay_cut":           {"codes": ("011", "012"), "he": "הפחתת דמי הבראה או שכר (הוראת שעה)", "from": 2024, "sum": True},
 }
 
 # code string -> internal key

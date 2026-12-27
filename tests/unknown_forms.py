@@ -13,10 +13,11 @@ WORDING = {
     "insured_income": ("הכנסה מבוטחת", 'סה"כ הכנסה מבוטחת', "שכר מבוטח לקצבה"),
     "employer_pension": ("הפקדות מעסיק לקצבה", "הפרשות המעביד לקופת גמל", 'סה"כ הפקדות מעביד לקצבה'),
     "donations_106": ("תרומות למוסדות ציבור", "תרומות"),
+    "pay_cut": ("הפחתת דמי הבראה", "מחיר יום ההבראה שהופחת"),
 }
 CODES = {"taxable_income": ("158", "172"), "tax_withheld": ("042",), "pension_employee": ("045", "086"), "insured_income": ("244", "245"),
-         "employer_pension": ("248", "249"), "donations_106": ("037", "237")}
-RIGHT, LEFT = ("taxable_income", "insured_income", "employer_pension"), ("tax_withheld", "pension_employee", "donations_106")
+         "employer_pension": ("248", "249"), "donations_106": ("037", "237"), "pay_cut": ("011", "012")}
+RIGHT, LEFT = ("taxable_income", "insured_income", "employer_pension"), ("tax_withheld", "pension_employee", "donations_106", "pay_cut")
 
 
 def _amount(value, style):
@@ -39,6 +40,7 @@ def make_unknown_106(path, seed, **fixed):
     truth["pension_employee"] = int(truth["insured_income"] * 0.06)
     truth["employer_pension"] = int(truth["insured_income"] * r.uniform(0.065, 0.15))
     truth["donations_106"] = r.randint(200, 5_000)
+    truth["pay_cut"] = r.randint(300, 4_000)
     c = _canvas(path)
     size = r.choice((8, 9, 10)) if o["blocks"] == 1 else r.choice((7, 8))
     pitch = r.choice((14, 16, 20))
@@ -47,7 +49,7 @@ def make_unknown_106(path, seed, **fixed):
         c.drawRightString(x, 842 - y, get_display(text))
 
     c.setFont("Heb", 12)
-    put(420, 40, "טופס 106 לשנת המס 2020")
+    put(420, 40, "טופס 106 לשנת המס 2024")
     c.setFont("Heb", size)
     put(560, 70, "שם המעביד: חברת הדוגמה בעמ")
     put(300, 70, "תיק ניכויים: 912345678")

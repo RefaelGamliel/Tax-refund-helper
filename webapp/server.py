@@ -86,7 +86,7 @@ def meta():
         "years": [{"year": y, "verified": TAX_YEARS[y]["verified"], "fileable": within_refund_window(y),
                    "last_day": last_day_to_file(y)}
                   for y in supported_years()],
-        "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"])} for k, v in FIELDS_106.items()],
+        "fields": [{"key": k, "he": v["he"], "codes": list(v["codes"]), **({"from": v["from"]} if "from" in v else {})} for k, v in FIELDS_106.items()],
         "checkboxes": CHECKBOX_GROUPS,
         "credits": credit_meta(),
         "support": dc.SUPPORT,

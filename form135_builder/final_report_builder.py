@@ -59,6 +59,8 @@ def build_form135_data(tax_year, personal, employers, donation_summary=None, che
         if spouse and not married:
             continue
         for key, f in emp.fields.items():
+            if tax_year < FIELDS_106[key].get("from", tax_year):
+                continue
             codes = FIELDS_106[key]["codes"]
             code = codes[-1] if spouse else codes[0]
             data.codes[code] = data.codes.get(code, Decimal(0)) + Decimal(f.value)
