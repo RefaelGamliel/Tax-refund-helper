@@ -129,5 +129,6 @@
     "code_362": {"page": 1, "x": 148.7, "y": 179.4, "size": 8},
     "code_362_previous": {"page": 1, "x": 112.4, "y": 190.8, "size": 8}
   },
+  "signature": {"page": 1, "date_x": 522, "date_y": 646.5, "filer": [416.5, 635.2, 484.5, 651], "spouse": [338.5, 635.2, 407.5, 651]},
   "withheld_split": {"page": 1, "filer_x": 318, "spouse_x": 225, "y": 532}
 }

@@ -119,6 +119,7 @@ def _text_values(data) -> dict:
 def render_official(data, template_year=None) -> bytes:
     from bidi.algorithm import get_display
     from pypdf import PdfReader, PdfWriter
+    from reportlab.lib.utils import ImageReader
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen import canvas
@@ -234,6 +235,20 @@ def render_official(data, template_year=None) -> bytes:
         for owner in ("filer", "spouse"):
             total = sum(e["tax"] for e in data.employers if e.get("owner", "filer") == owner)
             text_right(split["page"], split[f"{owner}_x"], split["y"], f"{total:,.0f}", ltr=True)
+
+    # the declaration: date and signatures
+    sign = layout.get("signature")
+    if sign:
+        c = canvases[sign["page"]]
+        m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", data.sign_date or "")
+        if m:
+            c.setFont("F135", 9)
+            c.drawCentredString(sign["date_x"], y_of(sign["page"], sign["date_y"]), "/".join(reversed(m.groups())))
+        for who, png in data.signatures.items():
+            if png and who in ("filer", "spouse") and (who == "filer" or married):
+                x0, top, x1, bottom = sign[who]
+                c.drawImage(ImageReader(io.BytesIO(png)), x0, y_of(sign["page"], bottom), x1 - x0, bottom - top,
+                            mask="auto", preserveAspectRatio=True, anchor="c")
 
     # replace printed year
     if template_year != data.tax_year:

@@ -42,6 +42,8 @@ class Form135Data:
     estimate: dict = field(default_factory=dict)
     checks: list = field(default_factory=list)      # boxes to mark, keys from checkboxes.py
     credits: dict = field(default_factory=dict)     # numbers and dates, keys from credit_fields.py
+    sign_date: str = ""                             # yyyy-mm-dd, the date the form was filled
+    signatures: dict = field(default_factory=dict)  # "filer" / "spouse" -> PNG bytes
 
 
 def build_form135_data(tax_year, personal, employers, donation_summary=None, estimate=None, checks=(),

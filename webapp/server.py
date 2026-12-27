@@ -20,6 +20,7 @@ from form135_builder.final_report_builder import build_form135_data, render_form
 from form135_builder.official_form import render_official
 from form135_builder.models import DonationReceipt, EmployerYear, ExtractedField, PersonalDetails
 from form135_builder.form_106_parser import GenericForm106Parser
+from form135_builder.signature import SignatureError, clean_signature, data_url, decode_png
 from form135_builder.section_46_validator import summarize_donations
 from form135_builder.tax_calculator import estimate_refund
 from form135_builder.tax_years import RESIDENT_BASE_CREDIT_POINTS, TAX_YEARS, supported_years, within_refund_window
@@ -27,6 +28,7 @@ from orchestrator import document_classifier as dc
 from orchestrator.pipeline import ProcessedDocument, process_file
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
+MAX_SIGNATURE = 20_000_000
 ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
 ISSUERS_HE = {"generic": "כללי", "hilan": "חילן", "malam_team": "מלם-תים",
               "michpal": "מיכפל", "synel": "סינאל"}
@@ -209,8 +211,26 @@ def estimate(req: CalcIn):
     }
 
 
+class Form135In(CalcIn):
+    """Only this request carries the signatures; the simulator's never does."""
+    sign_date: str = ""
+    signatures: dict[Literal["filer", "spouse"], str] = {}
+
+
+@app.post("/api/signature")
+async def signature(file: UploadFile = File(...)):
+    """A photo of a signature, cleaned for the form. Handled in memory and returned to the page; never saved."""
+    content = await file.read(MAX_SIGNATURE + 1)
+    if len(content) > MAX_SIGNATURE:
+        raise HTTPException(422, "התמונה גדולה מדי")
+    try:
+        return {"image": data_url(clean_signature(content))}
+    except SignatureError as e:
+        raise HTTPException(422, str(e)) from e
+
+
 @app.post("/api/form135")
-def form135(req: CalcIn):
+def form135(req: Form135In):
     employers, s, est, _, theirs = _build(req)
     known = PersonalDetails.__dataclass_fields__
     personal = PersonalDetails(**{k: v for k, v in req.personal.items() if k in known})
@@ -219,6 +239,8 @@ def form135(req: CalcIn):
                                   credits=req.credits, amounts=req.amounts, spouse_donations=theirs)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    data.sign_date = req.sign_date
+    data.signatures = {who: decode_png(image) for who, image in req.signatures.items()}
     pdf, mode = render_form135(data)
     missing = getattr(render_official, "last_missing_codes", []) if mode != "summary" else []
     return Response(pdf, media_type="application/pdf",

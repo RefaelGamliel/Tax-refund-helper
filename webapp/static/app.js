@@ -21,6 +21,7 @@ const state = {
   children: [],        // {id, docId, birth_date, place}
   otherExtraPoints: null,   // the extra points typed for the other spouse, kept while the couple is swapped
   autoId: "",          // filer ID copied from a 106: a guess until the user or an appendix confirms it
+  signatures: {},      // "filer" / "spouse" -> cleaned PNG; only the PDF request carries them
   calc: null,
 };
 let nextId = 1;
@@ -1169,6 +1170,7 @@ function renderResult() {
 const isMarried = () => $("#personalForm").elements.marital_status.value === "נשוי/אה";
 
 function renderMissing() {
+  renderSignatures();
   const missing = [];
   const check = (form, need) => {
     for (const [k, label] of Object.entries(need)) if (!form.elements[k].value.trim()) missing.push(label);
@@ -1251,6 +1253,7 @@ function swapSpouses() {
   const other = Object.fromEntries(CHECK_PAIRS.flatMap(([a, b]) => [[a, b], [b, a]]));
   state.checks = new Set([...state.checks].map((k) => other[k] || k));
   swapKeys(state, "extraPoints", "otherExtraPoints");
+  swapKeys(state.signatures, "filer", "spouse");
   $("#extraPoints").value = state.extraPoints ?? "";
   for (const input of [mine.id_number, $("#spouseForm").elements.spouse_id_number]) input.dispatchEvent(new Event("blur"));
   syncChildren();
@@ -1266,12 +1269,54 @@ function swapSpouses() {
 }
 $("#swapSpouses").onclick = swapSpouses;
 
+// ---------- date and signatures ----------
+const today = new Date();
+$("#signDate").value = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+
+function renderSignatures() {
+  const box = $("#signatures");
+  box.innerHTML = "";
+  for (const who of isMarried() ? ["filer", "spouse"] : ["filer"]) {
+    const role = { filer: "בן הזוג הרשום", spouse: "בן/בת הזוג" }[who];
+    const title = !isMarried() ? "החתימה שלי" : firstName[who]() ? `החתימה של ${firstName[who]()} (${role})` : `חתימת ${role}`;
+    const card = document.createElement("div");
+    card.className = "signature";
+    card.innerHTML = `<div>${esc(title)}</div>${state.signatures[who] ? `<img src="${state.signatures[who]}" alt="${esc(title)}">` : ""}
+      <input type="file" accept=".jpg,.jpeg,.png" hidden aria-label="${esc(title)}">
+      <button type="button" class="btn">${state.signatures[who] ? "החלפה" : "בחירת תמונה"}</button>
+      ${state.signatures[who] ? '<button type="button" class="btn" data-remove>הסרה</button>' : ""}<div class="err small"></div>`;
+    const input = $("input", card);
+    $("button", card).onclick = () => input.click();
+    input.onchange = async () => {
+      if (!input.files[0]) return;
+      const body = new FormData();
+      body.append("file", input.files[0]);
+      try {
+        const res = await fetch("/api/signature", { method: "POST", body });
+        const r = await res.json();
+        if (!res.ok) throw new Error(typeof r.detail === "string" ? r.detail : "התמונה לא נקראה");
+        state.signatures[who] = r.image;
+        renderSignatures();
+      } catch (err) {
+        $(".err", card).textContent = err instanceof TypeError ? "אין חיבור לשרת" : err.message;
+        input.value = "";
+      }
+    };
+    const remove = $("[data-remove]", card);
+    if (remove) remove.onclick = () => { delete state.signatures[who]; renderSignatures(); };
+    box.append(card);
+  }
+}
+
 $("#generate").addEventListener("click", async () => {
   const btn = $("#generate");
   btn.disabled = true;
   btn.textContent = "מפיק...";
+  const signatures = Object.fromEntries(Object.entries(state.signatures).filter(([who, image]) => image && (who === "filer" || isMarried())));
+  const signed = signatures.filer && (!isMarried() || signatures.spouse) && $("#signDate").value;
+  const last = signed ? " ולבדוק את הסימונים לפני ההגשה" : ", לבדוק את הסימונים ולהשלים תאריך וחתימות לפני ההגשה";
   try {
-    const res = await fetch("/api/form135", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload()) });
+    const res = await fetch("/api/form135", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload(), sign_date: $("#signDate").value, signatures }) });
     if (!res.ok) throw new Error(await res.text());
     const blob = await res.blob();
     const a = document.createElement("a");
@@ -1281,8 +1326,8 @@ $("#generate").addEventListener("click", async () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     const mode = res.headers.get("X-Form-Mode");
     $("#genNote").textContent = {
-      official: "הטופס הרשמי מולא. יש לעבור עליו, לבדוק את הסימונים ולחתום לפני ההגשה.",
-      official_adapted: `הטופס מולא על גבי הטופס הרשמי, עם עדכון השנה ל-${state.year}. יש לעבור עליו, לבדוק את הסימונים ולחתום לפני ההגשה.`,
+      official: `הטופס הרשמי מולא. יש לעבור עליו${last}.`,
+      official_adapted: `הטופס מולא על גבי הטופס הרשמי, עם עדכון השנה ל-${state.year}. יש לעבור עליו${last}.`,
       summary: "עדיין אין תבנית של הטופס הרשמי, ולכן הופק דף ריכוז נתונים לפי קודים.",
     }[mode] || "";
     const lost = res.headers.get("X-Missing-Codes");
